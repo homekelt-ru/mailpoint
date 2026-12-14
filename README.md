@@ -37,6 +37,16 @@
 | **Админка** | Своя панель FastAPI + React: домены, ящики, алиасы, DKIM, DNS-статус, очередь, логи, 2FA, аудит, настройки подключения для Thunderbird/Outlook/Apple Mail/Android, сборщики почты из Яндекс/Mail.ru/Gmail |
 | **nginx + acme** | Единый TLS-вход, Let's Encrypt с автопродлением (или самоподписанный для тестов) |
 
+## Скриншоты
+
+> На скриншотах — демонстрационные данные `example.com` / `example.net`.
+
+| | |
+|:---:|:---:|
+| ![Обзор](docs/screenshots/dashboard.png) | ![Домены](docs/screenshots/domains.png) |
+| ![Почтовые ящики](docs/screenshots/mailboxes.png) | ![Сборщики почты](docs/screenshots/collectors.png) |
+| ![DNS-записи домена](docs/screenshots/domain-dns.png) | ![Вход](docs/screenshots/login.png) |
+
 ## Требования к серверу
 
 - **AlmaLinux 10** (проверено на 10.2, x86_64/aarch64) или совместимый RHEL 9/10-дистрибутив.
