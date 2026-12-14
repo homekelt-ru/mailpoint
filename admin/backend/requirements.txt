@@ -1,0 +1,14 @@
+# MailPoint admin panel — runtime dependencies (Python 3.12, pinned).
+fastapi==0.167.0
+uvicorn[standard]==0.56.0
+sqlalchemy==2.1.10
+pymysql==1.2.4
+pydantic==2.14.4
+pydantic-settings==2.16.4
+email-validator==2.4.0
+argon2-cffi==25.1.0
+bcrypt==5.1.0
+pyotp==2.12.5
+redis==8.2.0
+httpx==0.29.0
+cryptography==51.0.1

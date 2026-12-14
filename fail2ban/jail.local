@@ -1,0 +1,31 @@
+[DEFAULT]
+backend = polling
+usedns = no
+maxretry = 5
+findtime = 10m
+bantime = 1h
+banaction = mp-nft
+
+[sshd]
+enabled = true
+backend = systemd
+filter = sshd[journalmatch="_SYSTEMD_UNIT=sshd.service + _SYSTEMD_UNIT=ssh.service + _COMM=sshd + _COMM=sshd-session"]
+port = 22
+
+[smtp]
+enabled = true
+filter = mp-smtp
+logpath = /var/log/mail/mail.log
+port = 25,465,587
+
+[imap]
+enabled = true
+filter = mp-dovecot[proto=imap]
+logpath = /var/log/mail/dovecot.log
+port = 993
+
+[pop3]
+enabled = true
+filter = mp-dovecot[proto=pop3]
+logpath = /var/log/mail/dovecot.log
+port = 995

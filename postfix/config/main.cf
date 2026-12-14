@@ -1,0 +1,120 @@
+# ════════════════════════════════════════════════════════════
+#  MailPoint — /etc/postfix/main.cf
+#  Параметры myhostname/mydomain/myorigin выставляет entrypoint.
+# ════════════════════════════════════════════════════════════
+compatibility_level = 3.8
+
+queue_directory = /var/spool/postfix
+command_directory = /usr/sbin
+daemon_directory = /usr/lib/postfix/sbin
+data_directory = /var/lib/postfix
+mail_owner = postfix
+setgid_group = postdrop
+
+mydestination = localhost
+inet_interfaces = all
+inet_protocols = ipv4
+mynetworks = 127.0.0.0/8
+append_dot_mydomain = no
+readme_directory = no
+smtputf8_enable = no
+enable_long_queue_ids = yes
+disable_vrfy_command = yes
+strict_rfc821_envelopes = yes
+show_user_unknown_table_name = no
+local_header_rewrite_clients = permit_mynetworks, permit_sasl_authenticated
+
+# ── Виртуальные домены/ящики/алиасы (MySQL) ─────────────────
+virtual_mailbox_domains = mysql:/etc/postfix/sql/virtual-mailbox-domains.cf
+virtual_mailbox_maps = mysql:/etc/postfix/sql/virtual-mailbox-maps.cf
+virtual_alias_maps = mysql:/etc/postfix/sql/virtual-alias-maps.cf
+smtpd_sender_login_maps = mysql:/etc/postfix/sql/sender-login-maps.cf
+virtual_transport = lmtp:unix:private/dovecot-lmtp
+virtual_mailbox_limit = 0
+
+# ── SASL-авторизация через Dovecot ──────────────────────────
+smtpd_sasl_type = dovecot
+smtpd_sasl_path = private/auth
+smtpd_sasl_auth_enable = yes
+smtpd_sasl_security_options = noanonymous
+smtpd_sasl_tls_security_options = noanonymous
+smtpd_tls_auth_only = yes
+
+# ── TLS: входящие ───────────────────────────────────────────
+smtpd_tls_cert_file = /etc/ssl/mailpoint/mail.crt
+smtpd_tls_key_file = /etc/ssl/mailpoint/mail.key
+smtpd_tls_security_level = may
+smtpd_tls_protocols = !SSLv2 !SSLv3 !TLSv1 !TLSv1.1
+smtpd_tls_mandatory_protocols = !SSLv2 !SSLv3 !TLSv1 !TLSv1.1
+smtpd_tls_ciphers = high
+smtpd_tls_mandatory_ciphers = high
+smtpd_tls_exclude_ciphers = aNULL, eNULL, EXPORT, DES, RC4, MD5, PSK, aECDH, EDH-DSS-DES-CBC3-SHA, RC2, DES-CBC3-SHA
+smtpd_tls_mandatory_exclude_ciphers = aNULL, eNULL, EXPORT, DES, RC4, MD5, PSK
+smtpd_tls_eecdh_grade = strong
+smtpd_tls_session_cache_database = btree:${data_directory}/smtpd_scache
+smtpd_tls_received_header = yes
+smtpd_tls_loglevel = 1
+tls_preempt_cipherlist = yes
+
+# ── TLS: исходящие ──────────────────────────────────────────
+smtp_tls_security_level = may
+smtp_tls_CApath = /etc/ssl/certs
+smtp_tls_session_cache_database = btree:${data_directory}/smtp_scache
+smtp_tls_loglevel = 1
+tls_random_source = dev:/dev/urandom
+
+# ── Ограничения (анти-спам/анти-релей) ──────────────────────
+smtpd_helo_required = yes
+smtpd_helo_restrictions =
+    permit_mynetworks,
+    permit_sasl_authenticated,
+    reject_invalid_helo_hostname,
+    reject_non_fqdn_helo_hostname
+smtpd_sender_restrictions =
+    permit_mynetworks,
+    permit_sasl_authenticated,
+    reject_non_fqdn_sender,
+    reject_unknown_sender_domain
+# жёсткий отказ (5xx) неавторизованному релею вместо дефолтного defer (4xx)
+smtpd_relay_restrictions =
+    permit_mynetworks,
+    permit_sasl_authenticated,
+    reject_unauth_destination
+smtpd_recipient_restrictions =
+    permit_mynetworks,
+    permit_sasl_authenticated,
+    reject_unauth_destination,
+    reject_unauth_pipelining,
+    reject_non_fqdn_recipient,
+    reject_unknown_recipient_domain
+smtpd_data_restrictions = reject_unauth_pipelining
+smtpd_client_restrictions = permit_mynetworks, permit_sasl_authenticated
+
+# ── Milter: rspamd (проверка + DKIM-подпись) ────────────────
+smtpd_milters = inet:rspamd:11332
+non_smtpd_milters = inet:rspamd:11332
+milter_default_action = tempfail
+milter_protocol = 6
+milter_mail_macros = i {mail_addr} {client_addr} {client_name} {auth_authen}
+
+# ── Лимиты ──────────────────────────────────────────────────
+message_size_limit = 26214400
+mailbox_size_limit = 0
+smtpd_client_connection_count_limit = 20
+smtpd_client_connection_rate_limit = 40
+smtpd_client_message_rate_limit = 120
+smtpd_client_recipient_rate_limit = 240
+smtpd_error_sleep_time = 3s
+smtpd_soft_error_limit = 5
+smtpd_hard_error_limit = 10
+anvil_rate_time_unit = 60s
+
+# ── Очередь ─────────────────────────────────────────────────
+maximal_queue_lifetime = 2d
+bounce_queue_lifetime = 1d
+minimal_backoff_time = 300s
+maximal_backoff_time = 4000s
+queue_run_delay = 300s
+
+# ── Логи в том logs/ (читает админка) ───────────────────────
+maillog_file = /var/log/mail/mail.log

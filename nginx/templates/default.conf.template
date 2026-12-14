@@ -1,0 +1,123 @@
+# MailPoint — nginx template (envsubst подставляет ${MAIL_HOSTNAME})
+resolver 127.0.0.11 valid=5s ipv6=off;
+resolver_timeout 3s;
+upstream mailpoint_admin {
+    zone mailpoint_admin 64k;
+    server admin:8000 resolve;
+    # Переиспользуем TCP-соединения с FastAPI вместо нового подключения на каждый запрос.
+    keepalive 16;
+    keepalive_timeout 4s;
+}
+upstream mailpoint_webmail {
+    zone mailpoint_webmail 64k;
+    server roundcube:80 resolve;
+    keepalive 16;
+    keepalive_timeout 4s;
+}
+map $upstream_http_x_frame_options $webmail_frame_policy {
+    default DENY;
+    "" SAMEORIGIN;
+    ~*^sameorigin$ SAMEORIGIN;
+}
+map $uri $mailpoint_frame_policy {
+    ~^/admin DENY;
+    default $webmail_frame_policy;
+}
+# Статика Roundcube версионируется параметром ?s=<mtime>: можно кэшировать надолго.
+# Только успешные ответы, только известные статические расширения и только если
+# upstream сам не прислал Cache-Control или Set-Cookie (то есть ответ не динамический).
+map "$status|$upstream_http_cache_control|$upstream_http_set_cookie|$uri" $mailpoint_static_cache {
+    ~*^(?:200|206|304)\|\|\|/(?:skins|plugins|program/(?:js|resources)|themes)/[^|]+\.(?:css|js|mjs|map|png|jpe?g|gif|svg|ico|webp|woff2?|ttf|eot)$ "public, max-age=604800";
+    default "";
+}
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ${MAIL_HOSTNAME};
+
+    # ACME http-01 challenge
+    location /.well-known/acme-challenge/ {
+        root /var/www/acme;
+    }
+
+    location /healthz {
+        return 200 'ok';
+        add_header Content-Type text/plain;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name ${MAIL_HOSTNAME};
+
+    ssl_certificate     /etc/ssl/mailpoint/mail.crt;
+    ssl_certificate_key /etc/ssl/mailpoint/mail.key;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_ciphers         ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384;
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache   shared:SSL:10m;
+    ssl_session_timeout 1d;
+
+    client_max_body_size 25m;
+
+    # Заголовки безопасности
+    add_header X-Content-Type-Options nosniff always;
+    # Evaluate upstream headers when building the response (not during rewrite).
+    proxy_hide_header X-Frame-Options;
+    add_header X-Frame-Options $mailpoint_frame_policy always;
+    add_header Referrer-Policy strict-origin-when-cross-origin always;
+    add_header Permissions-Policy "geolocation=(), microphone=(), camera=()" always;
+    add_header X-Robots-Tag "noindex, nofollow" always;
+    add_header Cache-Control $mailpoint_static_cache always;
+    # HSTS включить после выпуска валидного сертификата (TLS_MODE=acme):
+    # add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+
+    gzip on;
+    # Vite отдаёт JS с Content-Type text/javascript — без него ассеты не сжимались.
+    gzip_types text/plain text/css text/javascript application/javascript application/json application/xml image/svg+xml;
+    gzip_vary on;
+    gzip_proxied any;
+    gzip_comp_level 5;
+    gzip_min_length 1024;
+
+    location /healthz {
+        return 200 'ok';
+        add_header Content-Type text/plain;
+    }
+
+    # Админ-панель MailPoint
+    location /admin {
+        proxy_pass http://mailpoint_admin;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Connection "";
+        # Ассеты админки (до ~400 КБ) держим в памяти, без temp-файлов nginx.
+        proxy_buffers 64 16k;
+        proxy_buffer_size 16k;
+        proxy_busy_buffers_size 128k;
+        proxy_read_timeout 60s;
+    }
+
+    # Roundcube Webmail
+    location / {
+        # Формы настроек и предпросмотр писем открываются во фрейме Roundcube.
+        proxy_pass http://mailpoint_webmail;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Connection "";
+        proxy_read_timeout 120s;
+    }
+}

@@ -1,0 +1,13 @@
+[Unit]
+Description=MailPoint encrypted snapshots
+Requires=docker.service
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/mailpoint
+ExecStart=/bin/bash /opt/mailpoint/scripts/backup.sh
+ExecStartPost=/bin/bash /opt/mailpoint/scripts/restore.sh --check latest
+TimeoutStartSec=12h
+Nice=10
+UMask=0077

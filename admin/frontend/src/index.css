@@ -1,0 +1,61 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    @apply bg-slate-50 text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100;
+  }
+
+  ::selection {
+    @apply bg-indigo-500/30;
+  }
+
+  input,
+  select,
+  textarea,
+  button {
+    font: inherit;
+  }
+}
+
+/* Тонкий скроллбар в стиле панели */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgb(100 116 139 / 0.35);
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgb(100 116 139 / 0.6);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+/* Мягкая подсветка фоновых акцентов */
+.mp-gradient {
+  background:
+    radial-gradient(60rem 40rem at 12% -10%, rgb(99 102 241 / 0.12), transparent 60%),
+    radial-gradient(50rem 36rem at 110% 10%, rgb(56 189 248 / 0.1), transparent 55%);
+}
+
+.dark .mp-gradient {
+  background:
+    radial-gradient(60rem 40rem at 12% -10%, rgb(99 102 241 / 0.16), transparent 60%),
+    radial-gradient(50rem 36rem at 110% 10%, rgb(56 189 248 / 0.08), transparent 55%);
+}

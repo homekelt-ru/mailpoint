@@ -1,0 +1,5 @@
+user = mp_postfix
+password = ${DB_PASS_POSTFIX}
+hosts = mariadb
+dbname = mailpoint
+query = SELECT m.email FROM mailbox m JOIN domain d ON d.id = m.domain_id WHERE m.email = '%s' AND m.is_active = 1 AND d.is_active = 1 UNION SELECT m2.email FROM mailbox m2 JOIN alias a ON a.destination = m2.email JOIN domain d2 ON d2.id = m2.domain_id WHERE a.source = '%s' AND a.is_active = 1 AND m2.is_active = 1 AND d2.is_active = 1

@@ -1,0 +1,9 @@
+driver = mysql
+connect = host=mariadb dbname=mailpoint user=mp_dovecot password=${DB_PASS_DOVECOT}
+default_pass_scheme = BLF-CRYPT
+
+password_query = SELECT m.email AS user, m.password FROM mailbox m JOIN domain d ON d.id = m.domain_id WHERE m.email = '%u' AND m.is_active = 1 AND d.is_active = 1
+
+user_query = SELECT 5000 AS uid, 5000 AS gid, '/var/mail/vhosts/%d/%n' AS home, CONCAT('*:storage=', FLOOR(m.quota_bytes / 1024)) AS quota_rule FROM mailbox m JOIN domain d ON d.id = m.domain_id WHERE m.email = '%u' AND m.is_active = 1 AND d.is_active = 1
+
+iterate_query = SELECT m.email AS username FROM mailbox m JOIN domain d ON d.id = m.domain_id WHERE m.is_active = 1 AND d.is_active = 1

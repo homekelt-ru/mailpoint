@@ -1,0 +1,5 @@
+user = mp_postfix
+password = ${DB_PASS_POSTFIX}
+hosts = mariadb
+dbname = mailpoint
+query = SELECT m.email FROM mailbox m JOIN domain d ON d.id = m.domain_id WHERE m.email = '%s' AND m.is_active = 1 AND m.send_only = 0 AND d.is_active = 1

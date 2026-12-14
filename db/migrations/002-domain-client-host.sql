@@ -1,0 +1,1 @@
+ALTER TABLE domain ADD COLUMN IF NOT EXISTS client_host VARCHAR(253) NULL AFTER mx_host;

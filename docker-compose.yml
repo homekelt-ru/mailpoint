@@ -1,0 +1,395 @@
+name: mailpoint
+
+x-mail: &mail
+  type: bind
+  source: ${MAILPOINT_DATA_DIR:-/opt/mailpoint-data}/mail
+  target: /var/mail/vhosts
+  bind: &strict {create_host_path: false, selinux: z}
+x-dkim: &dkim
+  type: bind
+  source: ${MAILPOINT_DATA_DIR:-/opt/mailpoint-data}/dkim
+  target: /var/lib/rspamd/dkim
+  bind: *strict
+x-certs: &certs
+  type: bind
+  source: ${MAILPOINT_DATA_DIR:-/opt/mailpoint-data}/certificates
+  target: /etc/ssl/mailpoint
+  read_only: true
+  bind: *strict
+
+# ════════════════════════════════════════════════════════════
+#  MailPoint — почтовый стек
+#  edge     — контейнеры с публикацией портов
+#  internal — БД/кэш/фильтры без выхода в интернет «снаружи»
+# ════════════════════════════════════════════════════════════
+
+services:
+  # ── MariaDB: виртуальные пользователи, Roundcube, админка ──
+  mariadb:
+    image: mariadb:11.4
+    restart: unless-stopped
+    environment:
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+      MARIADB_AUTO_UPGRADE: "1"
+      # env для init-скриптов из /docker-entrypoint-initdb.d
+      MAILPOINT_DB_PASSWORD: ${MAILPOINT_DB_PASSWORD}
+      ROUNDCUBE_DB_PASSWORD: ${ROUNDCUBE_DB_PASSWORD}
+      DB_PASS_POSTFIX: ${DB_PASS_POSTFIX:?required}
+      DB_PASS_DOVECOT: ${DB_PASS_DOVECOT:?required}
+      DB_PASS_ROUNDCUBE: ${DB_PASS_ROUNDCUBE:?required}
+      MAIL_DOMAIN: ${MAIL_DOMAIN}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - type: bind
+        source: ${MAILPOINT_DATA_DIR:-/opt/mailpoint-data}/mysql
+        target: /var/lib/mysql
+        bind: *strict
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    networks: [internal]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    security_opt: ["no-new-privileges:true"]
+
+  db-migrate:
+    image: mariadb:11.4
+    depends_on:
+      mariadb:
+        condition: service_healthy
+    environment:
+      MYSQL_PWD: ${DB_ROOT_PASSWORD:?required}
+    networks: [internal]
+    volumes:
+      - ./db/migrations:/migrations:ro
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        for file in /migrations/*.sql; do
+          mariadb --host=mariadb --user=root mailpoint < "$$file"
+        done
+
+  # ── Redis: кэш/Bayes rspamd + сессии админки ──────────────
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    command: >
+      redis-server --requirepass ${REDIS_PASSWORD}
+      --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$${REDIS_PASSWORD} redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    security_opt: ["no-new-privileges:true"]
+
+  # ── Rspamd: спам, SPF/DKIM/DMARC, DKIM-подпись, greylist ──
+  rspamd:
+    build: ./rspamd
+    restart: unless-stopped
+    environment:
+      RSPAMD_PASSWORD: ${RSPAMD_PASSWORD}
+      SPAMHAUS_DQS_KEY: ${SPAMHAUS_DQS_KEY:-}
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      MAIL_DOMAIN: ${MAIL_DOMAIN}
+      DKIM_SELECTOR: ${DKIM_SELECTOR}
+    volumes:
+      - rspamd_lib:/var/lib/rspamd
+      - *dkim
+      - logs:/var/log/mail
+    networks: [internal]
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python3", "/usr/local/bin/rspamd-check.py"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    security_opt: ["no-new-privileges:true"]
+
+  # ── Postfix: SMTP/SMTPS/Submission ────────────────────────
+  postfix:
+    build: ./postfix
+    restart: unless-stopped
+    hostname: ${MAIL_HOSTNAME}
+    environment:
+      MAIL_HOSTNAME: ${MAIL_HOSTNAME}
+      MAIL_DOMAIN: ${MAIL_DOMAIN}
+      DB_PASS_POSTFIX: ${DB_PASS_POSTFIX}
+      OPS_BRIDGE_TOKEN: ${OPS_BRIDGE_TOKEN}
+    ports:
+      - "25:25"
+      - "465:465"
+      - "587:587"
+    volumes:
+      - ./scripts/certwatch.sh:/usr/local/bin/certwatch.sh:ro
+      - *certs
+      - postfix_spool:/var/spool/postfix
+      - *mail
+      - logs:/var/log/mail
+    networks: [edge, internal]
+    depends_on:
+      mariadb:
+        condition: service_healthy
+      rspamd:
+        condition: service_healthy
+      dovecot:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "postfix status >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+    security_opt: ["no-new-privileges:true"]
+
+  # ── Dovecot: IMAP/POP3, LMTP, SASL, sieve, квоты ─────────
+  dovecot:
+    build: ./dovecot
+    restart: unless-stopped
+    hostname: ${MAIL_HOSTNAME}
+    environment:
+      MAIL_HOSTNAME: ${MAIL_HOSTNAME}
+      MAIL_DOMAIN: ${MAIL_DOMAIN}
+      DB_PASS_DOVECOT: ${DB_PASS_DOVECOT}
+      RSPAMD_PASSWORD: ${RSPAMD_PASSWORD}
+    ports:
+      - "993:993"
+      - "995:995"
+    volumes:
+      - ./scripts/certwatch.sh:/usr/local/bin/certwatch.sh:ro
+      - *certs
+      - *mail
+      - postfix_spool:/var/spool/postfix
+      - logs:/var/log/mail
+      - collector_lmtp:/lmtp
+    networks: [edge, internal]
+    depends_on:
+      mariadb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "doveadm service status >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+    security_opt: ["no-new-privileges:true"]
+
+  # ── Roundcube: веб-почта ──────────────────────────────────
+  roundcube:
+    build: ./roundcube
+    restart: unless-stopped
+    environment:
+      ROUNDCUBEMAIL_DB_TYPE: mysql
+      ROUNDCUBEMAIL_DB_HOST: mariadb
+      ROUNDCUBEMAIL_DB_NAME: roundcube
+      ROUNDCUBEMAIL_DB_USER: roundcube
+      ROUNDCUBEMAIL_DB_PASSWORD: ${ROUNDCUBE_DB_PASSWORD}
+      ROUNDCUBEMAIL_DEFAULT_HOST: ssl://dovecot
+      ROUNDCUBEMAIL_DEFAULT_PORT: 993
+      ROUNDCUBEMAIL_SMTP_SERVER: tls://postfix
+      ROUNDCUBEMAIL_SMTP_PORT: 587
+      ROUNDCUBEMAIL_SMTP_USER: "%u"
+      ROUNDCUBEMAIL_SMTP_PASS: "%p"
+      ROUNDCUBEMAIL_DES_KEY: ${ADMIN_SESSION_SECRET}
+      ROUNDCUBEMAIL_PLUGINS: managesieve,password,archive,zipdownload
+      ROUNDCUBEMAIL_UPLOAD_MAX_FILESIZE: 25M
+      ROUNDCUBEMAIL_SUPPORT_URL: https://${MAIL_HOSTNAME}/admin
+      ROUNDCUBEMAIL_PRODUCT_NAME: MailPoint Webmail
+      DB_PASS_ROUNDCUBE: ${DB_PASS_ROUNDCUBE}
+      MAIL_HOSTNAME: ${MAIL_HOSTNAME}
+    volumes:
+      - roundcube_data:/var/roundcube/temp
+    networks: [internal]
+    depends_on:
+      mariadb:
+        condition: service_healthy
+      dovecot:
+        condition: service_started
+      postfix:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost/ >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    security_opt: ["no-new-privileges:true"]
+
+  # ── Защита почты и SSH до Docker DNAT ─────────────────────
+  fail2ban:
+    build: ./fail2ban
+    restart: unless-stopped
+    network_mode: host
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, DAC_READ_SEARCH, CHOWN]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      FAIL2BAN_CONTROL: /run/mp-f2b/control.sock
+    depends_on:
+      postfix:
+        condition: service_healthy
+      dovecot:
+        condition: service_healthy
+    volumes:
+      - logs:/var/log/mail:ro
+      - fail2ban_data:/var/lib/fail2ban
+      - fail2ban_exceptions:/exceptions:ro
+      - fail2ban_control:/run/mp-f2b
+      - /etc/machine-id:/etc/machine-id:ro
+      - /run/log/journal:/run/log/journal:ro
+      - /var/log/journal:/var/log/journal:ro
+    healthcheck:
+      test: ["CMD", "python3", "/start.py", "check"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ── Админка MailPoint (FastAPI + React) ───────────────────
+  admin:
+    build: ./admin
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: mysql+pymysql://mailpoint:${MAILPOINT_DB_PASSWORD}@mariadb:3306/mailpoint
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
+      SESSION_SECRET: ${ADMIN_SESSION_SECRET}
+      COLLECTOR_SECRET: ${COLLECTOR_SECRET:-}
+      COLLECTOR_ENABLED: ${COLLECTOR_ENABLED:-true}
+      OPS_BRIDGE_URL: http://postfix:9090
+      OPS_BRIDGE_TOKEN: ${OPS_BRIDGE_TOKEN}
+      RSPAMD_URL: http://rspamd:11334
+      RSPAMD_PASSWORD: ${RSPAMD_PASSWORD}
+      MAIL_HOSTNAME: ${MAIL_HOSTNAME}
+      MAIL_DOMAIN: ${MAIL_DOMAIN}
+      MAIL_IP: ${MAIL_IP:-}
+      LOGS_DIR: /var/log/mail
+      TLS_PROBE_SERVICES: "true"
+      TLS_MODE: ${TLS_MODE}
+      FAIL2BAN_CONTROL: /run/mp-f2b/control.sock
+      LMTP_SOCKET: /lmtp/lmtp
+    volumes:
+      - *certs
+      - *dkim
+      - type: bind
+        source: ${MAILPOINT_DATA_DIR:-/opt/mailpoint-data}/mail/.monitor
+        target: /mail-storage
+        read_only: true
+        bind: *strict
+      - logs:/var/log/mail:ro
+      - acme_names:/acme-names
+      - fail2ban_exceptions:/exceptions
+      - fail2ban_control:/run/mp-f2b
+      - collector_lmtp:/lmtp
+    networks: [internal]
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+      mariadb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8000/healthz >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    security_opt: ["no-new-privileges:true"]
+
+  # ── Nginx: TLS-терминация, Roundcube + админка ────────────
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    environment:
+      MAIL_HOSTNAME: ${MAIL_HOSTNAME}
+    command:
+      - sh
+      - -ec
+      - |
+        . /usr/local/bin/certwatch.sh
+        certwatch nginx
+        exec /docker-entrypoint.sh nginx -g 'daemon off;'
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/templates:/etc/nginx/templates:ro
+      - ./scripts/certwatch.sh:/usr/local/bin/certwatch.sh:ro
+      - *certs
+      - acme_webroot:/var/www/acme:ro
+    networks: [edge, internal]
+    depends_on:
+      roundcube:
+        condition: service_healthy
+      admin:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -kfSs --max-time 3 -o /dev/null https://127.0.0.1/admin/ && curl -kfSs --max-time 3 -o /dev/null https://127.0.0.1/"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+    security_opt: ["no-new-privileges:true"]
+
+  # ── TLS: Let's Encrypt (acme) или самоподписанный ─────────
+  acme:
+    build: ./acme
+    restart: unless-stopped
+    environment:
+      MAIL_HOSTNAME: ${MAIL_HOSTNAME}
+      ACME_EMAIL: ${ACME_EMAIL}
+      TLS_MODE: ${TLS_MODE}
+      ACME_EXTRA_DOMAINS: ${ACME_EXTRA_DOMAINS:-}
+      MAIL_IP: ${MAIL_IP:-}
+      ACME_SERVER_IPS: ${ACME_SERVER_IPS:-}
+    volumes:
+      - <<: *certs
+        target: /certs
+        read_only: false
+      - acme_webroot:/var/www/acme
+      - type: bind
+        source: ${MAILPOINT_DATA_DIR:-/opt/mailpoint-data}/acme
+        target: /acme.sh
+        bind: *strict
+      - acme_names:/acme-names:ro
+    networks: [edge, internal]
+    security_opt: ["no-new-privileges:true"]
+
+  # ── ClamAV: антивирус (docker compose --profile av up) ────
+  clamav:
+    image: clamav/clamav:stable
+    profiles: [av]
+    restart: unless-stopped
+    volumes:
+      - clamav_data:/var/lib/clamav
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "/usr/local/bin/clamdcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      retries: 20
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  redis_data:
+  rspamd_lib:
+  postfix_spool:
+  roundcube_data:
+  acme_webroot:
+  acme_names:
+  fail2ban_data:
+  fail2ban_exceptions:
+  fail2ban_control:
+  collector_lmtp:
+  clamav_data:
+  logs:
+
+networks:
+  edge:
+    driver: bridge
+  internal:
+    driver: bridge

@@ -1,0 +1,15 @@
+connect = host=mariadb dbname=mailpoint user=mp_dovecot password=${DB_PASS_DOVECOT}
+
+map {
+  pattern = priv/quota/storage
+  table = quota
+  username_field = username
+  value_field = bytes
+}
+
+map {
+  pattern = priv/quota/messages
+  table = quota
+  username_field = username
+  value_field = messages
+}

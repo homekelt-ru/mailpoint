@@ -1,0 +1,42 @@
+# ── Секреты и ключи — никогда не коммитим ──────────────────
+secrets/
+*.key
+*.pem
+
+# ── Окружение и сертификаты ────────────────────────────────
+.env
+.env.*
+!.env.example
+certs/
+acme/accounts/
+acme/certs/
+
+# ── Данные и бэкапы ────────────────────────────────────────
+backups/
+volumes/
+*.sql.gz
+*.tar.gz
+
+# ── Python ─────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+.coverage
+htmlcov/
+
+# ── Node/React ─────────────────────────────────────────────
+node_modules/
+admin/frontend/dist/
+.vite/
+*.tsbuildinfo
+
+# ── IDE / OS ───────────────────────────────────────────────
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.swp
