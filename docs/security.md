@@ -12,20 +12,23 @@
 |---|---|
 | TLS 1.2/1.3 only, слабые шифры исключены | postfix/dovecot/nginx |
 | Релей запрещён (`reject_unauth_destination`) | postfix main.cf |
-| Подмена отправителя невозможна (`reject_sender_login_mismatch` + sender_login_maps) | submission/smtps |
+| Подмена конверта отправителя запрещена (`reject_sender_login_mismatch` + sender_login_maps); несовпадающий заголовок From не подписывается DKIM | submission/smtps, rspamd |
 | VRFY отключён, HELO-ограничения, `smtpd_helo_required` | postfix |
-| RBL Spamhaus/SpamCop на входе | postfix restrictions |
+| RBL Spamhaus/SpamCop на входе | rspamd |
 | SPF/DKIM/DMARC проверка входящих, DKIM-подпись исходящих | rspamd |
 | Greylist, байесовский классификатор (Redis) | rspamd |
 | Rate-limit сессий/получателей (`smtpd_client_*_rate_limit`) | postfix |
 | Квоты ящиков | dovecot dict-quota → MySQL |
+| Антивирус ClamAV | профиль `av` (rspamd подключает clamav автоматически) |
+| SRS для внешних пересылок | postsrsd |
 
 ## Админ-панель
 
 - Пароли админов — **argon2id**; пароли ящиков — `{BLF-CRYPT}` (bcrypt, тот же формат у Dovecot).
-- **TOTP 2FA** — обязательна; секрет хранится в БД, включается после подтверждения кодом.
+- **TOTP 2FA** — включается в настройках администратора и подтверждается кодом; для всех администраторов рекомендуется включить её сразу.
 - Сессии — серверные (Redis), куки `HttpOnly; Secure; SameSite=Lax`, TTL 8 часов.
-- **CSRF**: double-submit токен на все изменяющие запросы.
+- **CSRF**: double-submit токен на все изменяющие запросы; куки админки ограничены путём `/admin`.
+- **CSP** для админки и ограничение частоты попыток входа в Roundcube на уровне nginx; неудачные входы в веб-почту также попадают в Fail2ban.
 - Брутфорс: лимиты на IP и email, блокировка аккаунта на 15 минут после 5 неудач.
 - Роли: `superadmin` / `admin` / `viewer` (только чтение).
 - Полный **аудит-журнал**: кто, что, когда, с какого IP.
@@ -51,6 +54,6 @@
 1. Включить `TLS_MODE=acme` (после настройки DNS) и HSTS в `nginx/templates/default.conf.template`.
 2. DMARC перевести `p=none → quarantine → reject`.
 3. Настроить PTR-запись у хостера (без неё письма уходят в спам).
-4. Включить ClamAV: `docker compose --profile av up -d`.
+4. Включить ClamAV: `docker compose --profile av up -d && docker compose restart rspamd` (rspamd подхватит clamav при старте).
 5. Ежедневные зашифрованные снимки: `mailpoint-backup.timer`, `make restore-check` (см. README).
 6. Мониторинг: `make logs`, очередь в админке, отчёты DMARC.

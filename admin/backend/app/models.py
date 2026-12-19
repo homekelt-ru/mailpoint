@@ -277,6 +277,9 @@ class MailCollectorSeen(Base):
 
 class DkimKey(Base):
     __tablename__ = "dkim_key"
+    __table_args__ = (
+        UniqueConstraint("domain_id", "selector", name="uq_dkim_domain_selector"),
+    )
 
     id: Mapped[int] = mapped_column(UInt, primary_key=True, autoincrement=True)
     domain_id: Mapped[int] = mapped_column(

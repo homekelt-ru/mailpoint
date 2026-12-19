@@ -11,9 +11,11 @@
   POST   /domain/purge       -> {"ok": true, "moved": "..."}   {"domain": "d.tld"}
 """
 import hmac
+import ipaddress
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -22,8 +24,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 TOKEN = os.environ.get("OPS_BRIDGE_TOKEN", "")
 PORT = int(os.environ.get("OPS_BRIDGE_PORT", "9090"))
+ALLOWED_CLIENT = os.environ.get("OPS_BRIDGE_ALLOW", "")
 QID_RE = re.compile(r"^[A-Za-z0-9]{6,40}$")
-LOCAL_RE = re.compile(r"^[A-Za-z0-9._%+-]{1,64}$")
+LOCAL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._%+-]{0,63}$")
 DOMAIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
 
 MAIL_BASE = "/var/mail/vhosts"
@@ -77,7 +80,11 @@ def purge_mailbox(email: str) -> dict:
     if email.count("@") != 1:
         raise ValueError("bad email")
     local, domain = email.split("@")
-    if not LOCAL_RE.fullmatch(local) or not DOMAIN_RE.fullmatch(domain):
+    if (
+        not LOCAL_RE.fullmatch(local)
+        or local.endswith(".") or ".." in local
+        or not DOMAIN_RE.fullmatch(domain)
+    ):
         raise ValueError("bad email")
     src = _safe_path(domain, local)
     if not os.path.isdir(src):
@@ -106,7 +113,27 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args) -> None:
         sys.stderr.write("[opsd] %s\n" % (fmt % args))
 
+    def _client_allowed(self) -> bool:
+        if not ALLOWED_CLIENT:
+            return True
+        try:
+            if ipaddress.ip_address(self.client_address[0]).is_loopback:
+                return True
+        except ValueError:
+            return False
+        try:
+            addresses = {
+                info[4][0]
+                for info in socket.getaddrinfo(ALLOWED_CLIENT, None)
+            }
+        except OSError:
+            return False
+        return self.client_address[0] in addresses
+
     def _auth(self) -> bool:
+        if not self._client_allowed():
+            self._send(403, {"detail": "forbidden"})
+            return False
         got = self.headers.get("X-Auth-Token", "")
         if TOKEN and hmac.compare_digest(got, TOKEN):
             return True

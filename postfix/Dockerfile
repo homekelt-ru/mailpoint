@@ -1,7 +1,10 @@
 # MailPoint — Postfix (SMTP/SMTPS/Submission)
 FROM debian:bookworm-slim
 
-RUN echo "postfix postfix/main_mailer_type select Internet Site" | debconf-set-selections \
+# Стабильные UID/GID как в Dovecot (postfix uid=100, gid=102) для общих сокетов.
+RUN groupadd -o -g 102 postfix \
+ && useradd -o -u 100 -g 102 -d /var/spool/postfix -M -s /usr/sbin/nologin postfix \
+ && echo "postfix postfix/main_mailer_type select Internet Site" | debconf-set-selections \
  && echo "postfix postfix/mailname string mailpoint.local" | debconf-set-selections \
  && apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \

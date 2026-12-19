@@ -50,20 +50,59 @@ TOTP_ATTEMPT_LIMIT = 5
 # running 2FA setup cannot replace the secret still used at login.
 TWOFA_SETUP_KEY_PREFIX = "twofa_setup:"
 TWOFA_SETUP_TTL_SECONDS = 15 * 60
+TOTP_REPLAY_PREFIX = "totp_step:"
+TOTP_REPLAY_TTL_SECONDS = 120
+LOGIN_LOCK_PREFIX = "login_lock:"
+LOGIN_FAIL_PREFIX = "login_fail:"
+TOTP_CONSUME_SCRIPT = """
+local last = tonumber(redis.call('GET', KEYS[1]) or '-1')
+if tonumber(ARGV[1]) <= last then return 0 end
+redis.call('SETEX', KEYS[1], tonumber(ARGV[2]), ARGV[1])
+return 1
+"""
 
 
 def _pending_secret_key(admin_id: int) -> str:
     return TWOFA_SETUP_KEY_PREFIX + str(admin_id)
 
 
-def _enforce_totp_limits(admin: Admin) -> None:
-    """Brute-force protection for TOTP codes: 5 attempts/min and account lock."""
+def _totp_step_key(admin_id: int) -> str:
+    return TOTP_REPLAY_PREFIX + str(admin_id)
+
+
+def _login_lock_key(email: str, ip: str) -> str:
+    return f"{LOGIN_LOCK_PREFIX}{email}:{ip}"
+
+
+def _login_fail_key(email: str, ip: str) -> str:
+    return f"{LOGIN_FAIL_PREFIX}{email}:{ip}"
+
+
+def _is_login_locked(email: str, ip: str) -> bool:
+    return bool(get_redis().get(_login_lock_key(email, ip)))
+
+
+def _record_login_failure(email: str, ip: str) -> None:
+    client = get_redis()
+    key = _login_fail_key(email, ip)
+    count = int(client.incr(key) or 0)
+    client.expire(key, LOCK_MINUTES * 60)
+    if count >= LOCK_THRESHOLD:
+        client.setex(_login_lock_key(email, ip), LOCK_MINUTES * 60, "1")
+
+
+def _clear_login_failures(email: str, ip: str) -> None:
+    get_redis().delete(_login_fail_key(email, ip), _login_lock_key(email, ip))
+
+
+def _enforce_totp_limits(admin: Admin, ip: str = "") -> None:
+    """Brute-force protection for TOTP codes: 5 attempts/min and per-IP lock."""
     if not hit_rate_limit("twofa", str(admin.id), TOTP_ATTEMPT_LIMIT):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Too many two-factor attempts",
         )
-    if admin.locked_until is not None and admin.locked_until > utcnow_naive():
+    if ip and _is_login_locked(admin.email, ip):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Account is temporarily locked",
@@ -73,6 +112,7 @@ def _enforce_totp_limits(admin: Admin) -> None:
 def _register_failed_totp(db: Session, admin: Admin, ctx: AuditContext, reason: str) -> None:
     """Count a wrong TOTP code; lock the account like a password brute force."""
     admin.failed_logins = (admin.failed_logins or 0) + 1
+    _record_login_failure(admin.email, ctx.ip)
     if admin.failed_logins >= LOCK_THRESHOLD:
         admin.locked_until = utcnow_naive() + timedelta(minutes=LOCK_MINUTES)
     audit.record(
@@ -102,7 +142,7 @@ def login(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Too many login attempts",
         )
-    if not hit_rate_limit("login_email", email, LOGIN_EMAIL_LIMIT):
+    if not hit_rate_limit("login_email", f"{email}|{ctx.ip}", LOGIN_EMAIL_LIMIT):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Too many login attempts",
@@ -126,7 +166,7 @@ def login(
             detail="Invalid email or password",
         )
 
-    if admin.locked_until is not None and admin.locked_until > now:
+    if _is_login_locked(email, ctx.ip):
         audit.record(
             db,
             action=audit.ACTION_LOGIN_FAILED,
@@ -145,6 +185,7 @@ def login(
 
     if not passwords.verify_admin_password(admin.password_hash, payload.password):
         admin.failed_logins = (admin.failed_logins or 0) + 1
+        _record_login_failure(email, ctx.ip)
         if admin.failed_logins >= LOCK_THRESHOLD:
             admin.locked_until = now + timedelta(minutes=LOCK_MINUTES)
         audit.record(
@@ -163,11 +204,15 @@ def login(
             detail="Invalid email or password",
         )
 
-    # Success: reset the failure counter and open the session.
-    admin.failed_logins = 0
-    admin.locked_until = None
-    admin.last_login_at = now
+    # Open the session. For 2FA accounts the failure counter is reset only
+    # after the second factor succeeds, otherwise a password + wrong codes
+    # cycle could bypass the TOTP lockout.
     twofa_required = bool(admin.totp_enabled and admin.totp_secret)
+    if not twofa_required:
+        admin.failed_logins = 0
+        admin.locked_until = None
+        admin.last_login_at = now
+        _clear_login_failures(email, ctx.ip)
     sid, _session = create_session(
         admin_id=admin.id,
         role=admin.role,
@@ -203,13 +248,30 @@ def verify_twofa(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Two-factor verification is not pending",
         )
-    _enforce_totp_limits(admin)
+    _enforce_totp_limits(admin, ctx.ip)
     if not admin.totp_enabled or not admin.totp_secret:
+        admin.failed_logins = 0
+        admin.locked_until = None
+        admin.last_login_at = utcnow_naive()
+        _clear_login_failures(admin.email, ctx.ip)
         session.twofa_pending = False
         session.twofa_pending_until = None
         update_request_session(request, session)
+        db.commit()
         return OkResponse()
-    if not totp.verify_code(admin.totp_secret, payload.code):
+    step = totp.verify_code_step(admin.totp_secret, payload.code)
+    replay_key = _totp_step_key(admin.id)
+    if step is not None:
+        try:
+            consumed = int(get_redis().eval(
+                TOTP_CONSUME_SCRIPT, 1, replay_key,
+                str(step), str(TOTP_REPLAY_TTL_SECONDS),
+            ))
+        except Exception:
+            consumed = 0
+        if consumed != 1:
+            step = None
+    if step is None:
         _register_failed_totp(db, admin, ctx, "invalid 2fa code")
         db.commit()
         raise HTTPException(
@@ -218,6 +280,8 @@ def verify_twofa(
         )
     admin.failed_logins = 0
     admin.locked_until = None
+    admin.last_login_at = utcnow_naive()
+    _clear_login_failures(admin.email, ctx.ip)
     session.twofa_pending = False
     session.twofa_pending_until = None
     update_request_session(request, session)
@@ -336,7 +400,7 @@ def twofa_enable(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Two-factor authentication is not set up",
         )
-    _enforce_totp_limits(admin)
+    _enforce_totp_limits(admin, ctx.ip)
     if not totp.verify_code(secret, payload.code):
         _register_failed_totp(db, admin, ctx, "invalid 2fa code")
         db.commit()
@@ -350,6 +414,8 @@ def twofa_enable(
     admin.totp_enabled = True
     admin.failed_logins = 0
     admin.locked_until = None
+    _clear_login_failures(admin.email, ctx.ip)
+    get_redis().delete(_totp_step_key(admin.id))
 
     # Rotate the session id (session fixation) and revoke every other session.
     destroy_admin_sessions(admin.id)

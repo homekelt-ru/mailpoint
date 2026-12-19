@@ -5,9 +5,14 @@ SQLite and Redis by a tiny in-process fake (see ``tests.helpers``).
 """
 from __future__ import annotations
 
+import os
 from collections.abc import Generator
 
 import pytest
+
+# Deterministic test secrets: production requires real values from .env.
+os.environ.setdefault("SESSION_SECRET", "test-session-secret")
+os.environ.setdefault("COLLECTOR_SECRET", "test-collector-secret")
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker

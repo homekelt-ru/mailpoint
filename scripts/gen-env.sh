@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ENV_FILE=".env"
 
-rand() { openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | cut -c1-"${2:-40}"; }
+rand() { openssl rand -base64 64 | tr -dc 'A-Za-z0-9' | cut -c1-"${1:-40}"; }
 
 if [[ -f "$ENV_FILE" ]]; then
   echo "• .env уже существует — не трогаю (удалите файл для полной регенерации)"
@@ -33,7 +33,9 @@ MAIL_IP=${MAIL_IP:-}
 
 REDIS_PASSWORD=$(rand 32)
 ADMIN_SESSION_SECRET=$(rand 48)
+ROUNDCUBE_DES_KEY=$(rand 24)
 COLLECTOR_SECRET=$(rand 48)
+SRS_SECRET=$(rand 32)
 OPS_BRIDGE_TOKEN=$(rand 48)
 RSPAMD_PASSWORD=$(rand 32)
 

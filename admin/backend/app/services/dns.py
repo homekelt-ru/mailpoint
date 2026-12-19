@@ -170,6 +170,12 @@ def _check_ptr(ip: str | None, expected: str, extra_ok: tuple[str, ...] = ()) ->
     return DNSRecord(type="PTR", host=host, value=value, ok=ok, actual="; ".join(answers) or None)
 
 
+def dkim_txt_published(domain_name: str, selector: str, txt_record: str) -> bool:
+    """True when the DKIM TXT record for this selector is already in DNS."""
+    host = f"{selector}._domainkey.{domain_name}"
+    return _check_dkim(host, txt_record).ok is True
+
+
 def check_domain_dns(
     domain_name: str,
     dkim_selector: str | None,

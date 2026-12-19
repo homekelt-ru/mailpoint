@@ -13,12 +13,13 @@ import hmac
 from app.config import get_settings
 
 CSRF_HEADER = "X-CSRF-Token"
-_FALLBACK_KEY = b"mailpoint-csrf-fallback-key"
 
 
 def _key_bytes() -> bytes:
     secret = get_settings().session_secret
-    return secret.encode("utf-8") if secret else _FALLBACK_KEY
+    if not secret:
+        raise RuntimeError("SESSION_SECRET не настроен")
+    return secret.encode("utf-8")
 
 
 def csrf_token_for_sid(sid: str) -> str:

@@ -46,6 +46,20 @@ def _domain_or_404(db: Session, domain_id: int) -> Domain:
     return domain
 
 
+def _validate_source_domain(source: str, domain: Domain) -> None:
+    expected = domain.name.lower()
+    if source.startswith("@"):
+        valid = source == f"@{expected}"
+    else:
+        local, sep, source_domain = source.rpartition("@")
+        valid = bool(sep and local and source_domain == expected)
+    if not valid:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Alias source must belong to the selected domain",
+        )
+
+
 @router.get("", response_model=AliasListResponse)
 def list_aliases(
     domain_id: int | None = Query(default=None, ge=1),
@@ -76,6 +90,7 @@ def create_alias(
 ) -> AliasOut:
     """Create an alias: source (email or ``@domain``) -> destination."""
     domain = _domain_or_404(db, payload.domain_id)
+    _validate_source_domain(payload.source, domain)
     if domain.max_aliases > 0:
         used = db.scalar(
             select(func.count()).select_from(Alias).where(Alias.domain_id == domain.id)

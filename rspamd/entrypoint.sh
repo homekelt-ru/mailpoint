@@ -52,6 +52,26 @@ rbls {
 }
 EOF
 
+# ClamAV необязателен (профиль av). Подключаем его к rspamd только когда
+# контейнер clamav реально присутствует в сети, иначе не создаём лишних ошибок.
+if getent hosts clamav >/dev/null 2>&1; then
+  cat > /etc/rspamd/local.d/antivirus.conf <<'EOF'
+antivirus {
+  clamav {
+    type = "clamav";
+    servers = "clamav:3310";
+    symbol = "CLAM_VIRUS";
+    scan_mime_parts = true;
+    scan_text_mime = false;
+    scan_image_mime = false;
+    timeout = 5s;
+  }
+}
+EOF
+else
+  rm -f /etc/rspamd/local.d/antivirus.conf
+fi
+
 # конфиги читает демон от _rspamd (11333)
 chown root:11333 /etc/rspamd/local.d/*.inc /etc/rspamd/local.d/*.conf
 chmod 640 /etc/rspamd/local.d/*.inc /etc/rspamd/local.d/*.conf
@@ -67,13 +87,14 @@ done
 if [ ! -e /var/lib/rspamd/spamhaus-drop.map ]; then
   touch -t 200001010000 /var/lib/rspamd/spamhaus-drop.map
 fi
+touch /var/log/mail/rspamd.log
+chown 11333:11333 /var/log/mail/rspamd.log
+chmod 640 /var/log/mail/rspamd.log
 chown _rspamd:_rspamd /var/log/mail 2>/dev/null || true
 chown -R _rspamd:_rspamd /var/lib/rspamd 2>/dev/null || true
 
 echo "[rspamd] milter=:11332 controller=:11334 (uid 11333)"
 setpriv --reuid=11333 --regid=11333 --clear-groups python3 /usr/local/bin/drop.py &
-# лог-файл для админки (+ дублирование в stdout для docker logs)
-setpriv --reuid=11333 --regid=11333 --clear-groups "$@" 2>&1 | tee -a /var/log/mail/rspamd.log &
-RSPAMD_PID=$!
-trap 'kill -TERM "$RSPAMD_PID" 2>/dev/null' TERM INT
-wait "$RSPAMD_PID"
+# rspamd сам пишет в /var/log/mail/rspamd.log (см. override.d/logging.conf).
+# exec сохраняет rspamd как PID 1, чтобы он получал SIGTERM при остановке.
+exec setpriv --reuid=11333 --regid=11333 --clear-groups "$@"

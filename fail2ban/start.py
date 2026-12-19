@@ -10,7 +10,7 @@ import threading
 import time
 from pathlib import Path
 
-JAILS = {"sshd": "22", "smtp": "25,465,587", "imap": "993", "pop3": "995"}
+JAILS = {"sshd": "22", "smtp": "25,465,587", "imap": "993", "pop3": "995", "roundcube": "80,443"}
 CONFIG = Path("/etc/fail2ban/jail.d/ignore.local")
 CONTROL = Path(os.environ.get("FAIL2BAN_CONTROL", "/run/mp-f2b/control.sock"))
 CLIENT_LOCK = threading.Lock()

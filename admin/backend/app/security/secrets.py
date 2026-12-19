@@ -14,7 +14,7 @@ class SecretError(RuntimeError):
 
 
 def _fernet() -> Fernet:
-    secret = get_settings().collector_secret or get_settings().session_secret
+    secret = get_settings().collector_secret
     if not secret:
         raise SecretError("Не настроен секрет шифрования (COLLECTOR_SECRET)")
     key = base64.urlsafe_b64encode(hashlib.sha256(secret.encode("utf-8")).digest())

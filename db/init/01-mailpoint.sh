@@ -102,6 +102,7 @@ CREATE TABLE IF NOT EXISTS dkim_key (
   created_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
   rotated_at  TIMESTAMP    NULL DEFAULT NULL,
   PRIMARY KEY (id),
+  UNIQUE KEY uq_dkim_domain_selector (domain_id, selector),
   KEY idx_dkim_domain (domain_id),
   CONSTRAINT fk_dkim_domain FOREIGN KEY (domain_id)
     REFERENCES domain (id) ON DELETE CASCADE
@@ -149,7 +150,7 @@ GRANT SELECT ON mailpoint.domain TO 'mp_dovecot'@'%';
 GRANT SELECT ON mailpoint.mailbox TO 'mp_dovecot'@'%';
 GRANT SELECT ON mailpoint.alias TO 'mp_dovecot'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE ON mailpoint.quota TO 'mp_dovecot'@'%';
-GRANT SELECT, UPDATE ON mailpoint.mailbox TO 'mp_roundcube'@'%';
+GRANT SELECT (email, is_active), UPDATE (password) ON mailpoint.mailbox TO 'mp_roundcube'@'%';
 
 -- ── Начальный домен ───────────────────────────────────────
 INSERT INTO domain (name, description)

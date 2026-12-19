@@ -181,6 +181,7 @@ export const domainsApi = {
   dkim: (id: number) => api.get<DkimKey[]>(`/domains/${id}/dkim`),
   dkimCreate: (id: number, body: DkimKeyInput) => api.post<DkimKey>(`/domains/${id}/dkim`, body),
   dkimRotate: (keyId: number) => api.post<DkimKey>(`/dkim/${keyId}/rotate`),
+  dkimActivate: (keyId: number) => api.post<DkimKey>(`/dkim/${keyId}/activate`),
 };
 
 export const mailboxesApi = {

@@ -23,6 +23,7 @@ ACTION_QUEUE_FLUSH = "queue_flush"
 ACTION_QUEUE_DELETE = "queue_delete"
 ACTION_DKIM_GENERATE = "dkim_generate"
 ACTION_DKIM_ROTATE = "dkim_rotate"
+ACTION_DKIM_ACTIVATE = "dkim_activate"
 
 
 def record(

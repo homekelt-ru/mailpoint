@@ -32,6 +32,12 @@ smtpd_sender_login_maps = mysql:/etc/postfix/sql/sender-login-maps.cf
 virtual_transport = lmtp:unix:private/dovecot-lmtp
 virtual_mailbox_limit = 0
 
+# SRS для пересылки на внешние адреса (postsrsd)
+sender_canonical_maps = tcp:postsrsd:10001
+sender_canonical_classes = envelope_sender
+recipient_canonical_maps = tcp:postsrsd:10002
+recipient_canonical_classes = envelope_recipient
+
 # ── SASL-авторизация через Dovecot ──────────────────────────
 smtpd_sasl_type = dovecot
 smtpd_sasl_path = private/auth

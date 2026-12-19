@@ -30,6 +30,17 @@ map "$status|$upstream_http_cache_control|$upstream_http_set_cookie|$uri" $mailp
     ~*^(?:200|206|304)\|\|\|/(?:skins|plugins|program/(?:js|resources)|themes)/[^|]+\.(?:css|js|mjs|map|png|jpe?g|gif|svg|ico|webp|woff2?|ttf|eot)$ "public, max-age=604800";
     default "";
 }
+# CSP только для админки: ограничивает последствия XSS в общем origin с веб-почтой.
+map $uri $mailpoint_admin_csp {
+    ~^/admin(?:/|$) "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+    default "";
+}
+# Ограничиваем перебор паролей через форму входа Roundcube.
+map $arg__task $webmail_login_key {
+    ~*^login$ $binary_remote_addr;
+    default "";
+}
+limit_req_zone $webmail_login_key zone=webmail_login:10m rate=5r/m;
 
 server {
     listen 80;
@@ -76,6 +87,7 @@ server {
     add_header Permissions-Policy "geolocation=(), microphone=(), camera=()" always;
     add_header X-Robots-Tag "noindex, nofollow" always;
     add_header Cache-Control $mailpoint_static_cache always;
+    add_header Content-Security-Policy $mailpoint_admin_csp always;
     # HSTS включить после выпуска валидного сертификата (TLS_MODE=acme):
     # add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
 
@@ -118,6 +130,8 @@ server {
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header Connection "";
+        limit_req zone=webmail_login burst=10 nodelay;
+        limit_req_status 429;
         proxy_read_timeout 120s;
     }
 }

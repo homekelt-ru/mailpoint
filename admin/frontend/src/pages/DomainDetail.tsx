@@ -228,19 +228,34 @@ function DkimTab({ domain }: { domain: Domain }) {
   const [generateOpen, setGenerateOpen] = useState(false);
   const [rotating, setRotating] = useState<DkimKey | null>(null);
   const [rotateBusy, setRotateBusy] = useState(false);
+  const [activatingId, setActivatingId] = useState<number | null>(null);
 
   async function handleRotate() {
     if (!rotating) return;
     setRotateBusy(true);
     try {
       await domainsApi.dkimRotate(rotating.id);
-      toast.success(`Ключ ${rotating.selector} ротирован`);
+      toast.success('Новый ключ создан. Опубликуйте TXT-запись в DNS и активируйте его.');
       setRotating(null);
       refetch();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Не удалось ротировать ключ');
     } finally {
       setRotateBusy(false);
+    }
+  }
+
+  async function handleActivate(key: DkimKey) {
+    if (activatingId !== null) return;
+    setActivatingId(key.id);
+    try {
+      await domainsApi.dkimActivate(key.id);
+      toast.success(`Ключ ${key.selector} активирован`);
+      refetch();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Не удалось активировать ключ');
+    } finally {
+      setActivatingId(null);
     }
   }
 
@@ -319,9 +334,21 @@ function DkimTab({ domain }: { domain: Domain }) {
                       </div>
                     </div>
                   </div>
-                  <Button variant="secondary" size="sm" icon={<RefreshCw className="h-3.5 w-3.5" />} onClick={() => setRotating(key)}>
-                    Ротация
-                  </Button>
+                  <div className="flex items-center gap-2">
+                    {!key.is_active ? (
+                      <Button
+                        size="sm"
+                        icon={<CheckCircle2 className="h-3.5 w-3.5" />}
+                        loading={activatingId === key.id}
+                        onClick={() => void handleActivate(key)}
+                      >
+                        Активировать
+                      </Button>
+                    ) : null}
+                    <Button variant="secondary" size="sm" icon={<RefreshCw className="h-3.5 w-3.5" />} onClick={() => setRotating(key)}>
+                      Ротация
+                    </Button>
+                  </div>
                 </div>
                 <div className="mt-3">
                   <p className="mb-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
@@ -345,7 +372,7 @@ function DkimTab({ domain }: { domain: Domain }) {
       <ConfirmDialog
         open={rotating !== null}
         title="Ротировать DKIM-ключ?"
-        message={`Будет сгенерирована новая пара ключей для селектора «${rotating?.selector ?? ''}». Обновите TXT-запись в DNS. Старый ключ продолжит работать некоторое время.`}
+        message={`Будет создан новый ключ со следующим селектором. Текущий ключ продолжит подписывать письма, пока вы не опубликуете новую TXT-запись в DNS и не нажмёте «Активировать».`}
         confirmLabel="Ротировать"
         loading={rotateBusy}
         onConfirm={() => void handleRotate()}

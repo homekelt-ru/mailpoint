@@ -18,6 +18,10 @@ logger = logging.getLogger(__name__)
 REQUEST_TIMEOUT = 5.0
 
 
+class RspamdError(RuntimeError):
+    """Rspamd is unavailable or rejected a scan request."""
+
+
 def _counter(data: dict[str, Any], key: str) -> int:
     value = data.get(key)
     if isinstance(value, dict):
@@ -43,6 +47,42 @@ def drop_stats() -> RspamdStats:
                            drop_count=count, drop_state="stale" if time.time() - updated > 86400 else "ok")
     except (OSError, ValueError, TypeError, KeyError, OverflowError):
         return RspamdStats()
+
+
+def check_message(raw: bytes) -> tuple[bool, float, float]:
+    """Scan a raw RFC 5322 message through rspamd's HTTP controller.
+
+    Returns ``(is_spam, score, required_score)``. A controller error is raised
+    as :class:`RspamdError` so the collector retries instead of bypassing the
+    spam filter silently.
+    """
+    settings = get_settings()
+    try:
+        with httpx.Client(timeout=10.0) as client:
+            response = client.post(
+                f"{settings.rspamd_url.rstrip('/')}/checkv2",
+                content=raw,
+                headers={
+                    "Password": settings.rspamd_password,
+                    "Content-Type": "application/octet-stream",
+                },
+            )
+            response.raise_for_status()
+            payload = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise RspamdError("Rspamd check failed") from exc
+    if not isinstance(payload, dict):
+        raise RspamdError("Unexpected Rspamd response")
+    action = str(payload.get("action", "no action")).lower()
+    try:
+        score = float(payload.get("score", 0) or 0)
+        required = float(payload.get("required_score", 0) or 0)
+    except (TypeError, ValueError):
+        score = required = 0.0
+    spam = action in {"reject", "add header", "rewrite subject", "soft reject"} or (
+        required > 0 and score >= required
+    )
+    return spam, score, required
 
 
 def get_rspamd_stats() -> RspamdStats:

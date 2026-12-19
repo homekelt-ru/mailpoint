@@ -48,7 +48,7 @@ example.net.       IN  MX    10  mail.example.net.
 ## 3. SPF
 
 ```
-example.com.        IN  TXT   "v=spf1 mx a -all"
+example.com.       IN  TXT   "v=spf1 mx ip4:203.0.113.10 -all"
 ```
 
 `-all` — жёсткий запрет для остальных отправителей. Пока сервер не «прогрет»,

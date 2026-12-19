@@ -149,10 +149,13 @@ def _publish_acme_names() -> None:
 @asynccontextmanager
 async def lifespan(application: FastAPI):
     """Publish ACME names and start the optional collector worker."""
+    settings = get_settings()
+    if not settings.session_secret or not settings.collector_secret:
+        raise RuntimeError("SESSION_SECRET и COLLECTOR_SECRET должны быть заданы")
     _publish_acme_names()
     stop = threading.Event()
     worker: threading.Thread | None = None
-    if get_settings().collector_enabled:
+    if settings.collector_enabled:
         worker = threading.Thread(
             target=run_forever,
             args=(stop,),

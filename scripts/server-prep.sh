@@ -27,27 +27,18 @@ esac
 
 dnf -y install \
   curl ca-certificates firewalld \
-  openssl python3 rsync tar util-linux findutils gawk \
+  openssl python3 rsync tar util-linux findutils gawk iproute \
   openssh-server libselinux-utils nftables >/dev/null
 echo "   ${PRETTY_NAME:-$ID $VERSION_ID} ($arch)"
 
 echo "== 2. Docker CE =="
 if ! command -v docker >/dev/null || ! docker compose version >/dev/null 2>&1; then
-  docker_release="$major"
-  if ! curl -fsI "https://download.docker.com/linux/centos/${docker_release}/${arch}/stable/repodata/repomd.xml" >/dev/null 2>&1; then
-    if (( major == 10 )); then
-      echo "   репозиторий Docker CE для el10 недоступен — используем el9"
-      docker_release=9
-    else
-      echo "   репозиторий Docker CE для el${docker_release}/${arch} недоступен" >&2
-      exit 1
-    fi
+  if ! curl -fsI "https://download.docker.com/linux/centos/${major}/${arch}/stable/repodata/repomd.xml" >/dev/null 2>&1; then
+    echo "Репозиторий Docker CE для el${major}/${arch} недоступен." >&2
+    exit 1
   fi
   curl -fsSL https://download.docker.com/linux/centos/docker-ce.repo \
     -o /etc/yum.repos.d/docker-ce.repo
-  if [[ "$docker_release" != "$major" ]]; then
-    sed -i "s/\\\$releasever/${docker_release}/g" /etc/yum.repos.d/docker-ce.repo
-  fi
   dnf -y install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin >/dev/null
 fi
 systemctl enable --now docker
@@ -62,9 +53,14 @@ systemctl enable --now firewalld >/dev/null 2>&1 || true
 for port in 22/tcp 25/tcp 80/tcp 443/tcp 465/tcp 587/tcp 993/tcp 995/tcp; do
   firewall-cmd --quiet --permanent --add-port="$port"
 done
-# Docker-сети — доверенные (иначе firewalld режет форвардинг контейнеров)
-firewall-cmd --quiet --permanent --zone=trusted --add-interface=docker0 || true
-firewall-cmd --quiet --permanent --zone=trusted --add-masquerade || true
+# Docker обычно сам создаёт зону docker; не переносим docker0 в trusted,
+# если интерфейс уже привязан к зоне. Для нестандартных установок оставляем fallback.
+docker_zone="$(firewall-cmd --get-zone-of-interface=docker0 2>/dev/null || true)"
+if [[ -z "$docker_zone" || "$docker_zone" == "no zone" ]]; then
+  firewall-cmd --quiet --permanent --zone=trusted --add-interface=docker0 || true
+fi
+firewall-cmd --quiet --permanent --zone=trusted --query-masquerade >/dev/null 2>&1 ||
+  firewall-cmd --quiet --permanent --zone=trusted --add-masquerade || true
 firewall-cmd --quiet --reload
 echo "   зона public: $(firewall-cmd --list-ports)"
 
@@ -84,7 +80,14 @@ sshd -t
 systemctl reload sshd
 echo "   парольный вход отключён, root — только по ключу"
 
-echo "== 5. SELinux =="
-echo "   режим: $(getenforce)"
+echo "== 5. Сетевые параметры и SELinux =="
+cat > /etc/sysctl.d/99-mailpoint.conf <<'CFG'
+net.ipv4.ip_forward = 1
+net.ipv4.tcp_syncookies = 1
+net.ipv4.conf.all.accept_redirects = 0
+net.ipv4.conf.all.send_redirects = 0
+CFG
+sysctl --system >/dev/null
+echo "   режим SELinux: $(getenforce)"
 
 echo "PREP_DONE"

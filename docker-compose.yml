@@ -16,6 +16,11 @@ x-certs: &certs
   target: /etc/ssl/mailpoint
   read_only: true
   bind: *strict
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "3"
 
 # ════════════════════════════════════════════════════════════
 #  MailPoint — почтовый стек
@@ -28,6 +33,7 @@ services:
   mariadb:
     image: mariadb:11.4
     restart: unless-stopped
+    logging: *default-logging
     environment:
       MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
       MARIADB_AUTO_UPGRADE: "1"
@@ -76,11 +82,12 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    logging: *default-logging
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD}
     command: >
       redis-server --requirepass ${REDIS_PASSWORD}
-      --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+      --appendonly yes --maxmemory 256mb --maxmemory-policy volatile-lru
     volumes:
       - redis_data:/data
     networks: [internal]
@@ -95,6 +102,7 @@ services:
   rspamd:
     build: ./rspamd
     restart: unless-stopped
+    logging: *default-logging
     environment:
       RSPAMD_PASSWORD: ${RSPAMD_PASSWORD}
       SPAMHAUS_DQS_KEY: ${SPAMHAUS_DQS_KEY:-}
@@ -120,12 +128,14 @@ services:
   postfix:
     build: ./postfix
     restart: unless-stopped
+    logging: *default-logging
     hostname: ${MAIL_HOSTNAME}
     environment:
       MAIL_HOSTNAME: ${MAIL_HOSTNAME}
       MAIL_DOMAIN: ${MAIL_DOMAIN}
       DB_PASS_POSTFIX: ${DB_PASS_POSTFIX}
       OPS_BRIDGE_TOKEN: ${OPS_BRIDGE_TOKEN}
+      OPS_BRIDGE_ALLOW: admin
     ports:
       - "25:25"
       - "465:465"
@@ -144,6 +154,8 @@ services:
         condition: service_healthy
       dovecot:
         condition: service_started
+      postsrsd:
+        condition: service_started
     healthcheck:
       test: ["CMD-SHELL", "postfix status >/dev/null 2>&1"]
       interval: 15s
@@ -155,6 +167,7 @@ services:
   dovecot:
     build: ./dovecot
     restart: unless-stopped
+    logging: *default-logging
     hostname: ${MAIL_HOSTNAME}
     environment:
       MAIL_HOSTNAME: ${MAIL_HOSTNAME}
@@ -186,6 +199,7 @@ services:
   roundcube:
     build: ./roundcube
     restart: unless-stopped
+    logging: *default-logging
     environment:
       ROUNDCUBEMAIL_DB_TYPE: mysql
       ROUNDCUBEMAIL_DB_HOST: mariadb
@@ -198,7 +212,7 @@ services:
       ROUNDCUBEMAIL_SMTP_PORT: 587
       ROUNDCUBEMAIL_SMTP_USER: "%u"
       ROUNDCUBEMAIL_SMTP_PASS: "%p"
-      ROUNDCUBEMAIL_DES_KEY: ${ADMIN_SESSION_SECRET}
+      ROUNDCUBEMAIL_DES_KEY: ${ROUNDCUBE_DES_KEY:?ROUNDCUBE_DES_KEY required}
       ROUNDCUBEMAIL_PLUGINS: managesieve,password,archive,zipdownload
       ROUNDCUBEMAIL_UPLOAD_MAX_FILESIZE: 25M
       ROUNDCUBEMAIL_SUPPORT_URL: https://${MAIL_HOSTNAME}/admin
@@ -207,6 +221,7 @@ services:
       MAIL_HOSTNAME: ${MAIL_HOSTNAME}
     volumes:
       - roundcube_data:/var/roundcube/temp
+      - logs:/var/log/mail
     networks: [internal]
     depends_on:
       mariadb:
@@ -222,20 +237,34 @@ services:
       retries: 10
     security_opt: ["no-new-privileges:true"]
 
+  # ── postsrsd: корректный envelope sender при пересылке на внешние адреса ──
+  postsrsd:
+    build: ./postsrsd
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      MAIL_DOMAIN: ${MAIL_DOMAIN}
+      SRS_SECRET: ${SRS_SECRET:?SRS_SECRET required}
+    networks: [internal]
+    security_opt: ["no-new-privileges:true"]
+
   # ── Защита почты и SSH до Docker DNAT ─────────────────────
   fail2ban:
     build: ./fail2ban
     restart: unless-stopped
+    logging: *default-logging
     network_mode: host
     cap_drop: [ALL]
     cap_add: [NET_ADMIN, DAC_READ_SEARCH, CHOWN]
-    security_opt: ["no-new-privileges:true"]
+    security_opt: ["no-new-privileges:true", "label=disable"]
     environment:
       FAIL2BAN_CONTROL: /run/mp-f2b/control.sock
     depends_on:
       postfix:
         condition: service_healthy
       dovecot:
+        condition: service_healthy
+      roundcube:
         condition: service_healthy
     volumes:
       - logs:/var/log/mail:ro
@@ -255,6 +284,7 @@ services:
   admin:
     build: ./admin
     restart: unless-stopped
+    logging: *default-logging
     environment:
       DATABASE_URL: mysql+pymysql://mailpoint:${MAILPOINT_DB_PASSWORD}@mariadb:3306/mailpoint
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
@@ -305,6 +335,7 @@ services:
   nginx:
     image: nginx:1.27-alpine
     restart: unless-stopped
+    logging: *default-logging
     environment:
       MAIL_HOSTNAME: ${MAIL_HOSTNAME}
     command:
@@ -339,6 +370,7 @@ services:
   acme:
     build: ./acme
     restart: unless-stopped
+    logging: *default-logging
     environment:
       MAIL_HOSTNAME: ${MAIL_HOSTNAME}
       ACME_EMAIL: ${ACME_EMAIL}
@@ -359,11 +391,21 @@ services:
     networks: [edge, internal]
     security_opt: ["no-new-privileges:true"]
 
+  # ── Ротация файловых логов в общем томе logs/ ─────────────
+  logrotate:
+    build: ./logrotate
+    restart: unless-stopped
+    logging: *default-logging
+    volumes:
+      - logs:/var/log/mail
+    security_opt: ["no-new-privileges:true"]
+
   # ── ClamAV: антивирус (docker compose --profile av up) ────
   clamav:
     image: clamav/clamav:stable
     profiles: [av]
     restart: unless-stopped
+    logging: *default-logging
     volumes:
       - clamav_data:/var/lib/clamav
     networks: [internal]

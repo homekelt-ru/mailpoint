@@ -5,6 +5,7 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import AuditContext, audit_context, require_session
@@ -22,6 +23,7 @@ from app.services.dkim import (
     txt_record_for_public_key,
     write_key_file,
 )
+from app.services.dns import dkim_txt_published
 from app.utils import utcnow_naive
 
 logger = logging.getLogger(__name__)
@@ -83,7 +85,9 @@ def create_dkim_key(
     Any previously active key of the domain is deactivated: only one key signs
     mail at a time.
     """
-    domain = _domain_or_404(db, domain_id)
+    domain = db.scalar(select(Domain).where(Domain.id == domain_id).with_for_update())
+    if domain is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Domain not found")
     existing = db.scalar(
         select(DkimKey).where(
             DkimKey.domain_id == domain.id, DkimKey.selector == payload.selector
@@ -103,10 +107,9 @@ def create_dkim_key(
             detail=str(exc),
         ) from exc
 
-    for other in db.scalars(
-        select(DkimKey).where(DkimKey.domain_id == domain.id, DkimKey.is_active.is_(True))
-    ).all():
-        other.is_active = False
+    has_active = db.scalar(
+        select(DkimKey.id).where(DkimKey.domain_id == domain.id, DkimKey.is_active.is_(True)).limit(1)
+    ) is not None
 
     key = DkimKey(
         domain_id=domain.id,
@@ -115,10 +118,17 @@ def create_dkim_key(
         bits=payload.bits,
         private_key=private_pem,
         public_key=public_pem,
-        is_active=True,
+        is_active=not has_active,
     )
     db.add(key)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="DKIM selector already exists for this domain",
+        ) from exc
     audit.record(
         db,
         action=audit.ACTION_DKIM_GENERATE,
@@ -142,15 +152,18 @@ def rotate_dkim_key(
     session: SessionData = Depends(require_session()),
     ctx: AuditContext = Depends(audit_context),
 ) -> DkimKeyOut:
-    """Rotate a DKIM key: a new key pair with a fresh selector becomes active.
+    """Prepare a DKIM rotation: create a new key pair with a fresh selector.
 
-    The rotated-out key is kept for reference (``is_active=0``) so mail signed
-    with it keeps verifying during DNS propagation of the new TXT record.
+    The new key starts inactive. The current key keeps signing until the
+    administrator publishes the new TXT record and calls ``/activate``, so
+    outgoing mail never gets signed with a selector that is not in DNS yet.
     """
     key = db.get(DkimKey, key_id)
     if key is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="DKIM key not found")
-    domain = db.get(Domain, key.domain_id)
+    domain = db.scalar(
+        select(Domain).where(Domain.id == key.domain_id).with_for_update()
+    )
     if domain is None:  # pragma: no cover - FK guarantees the domain row
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Domain not found")
 
@@ -167,10 +180,6 @@ def rotate_dkim_key(
             detail=str(exc),
         ) from exc
 
-    for other in db.scalars(
-        select(DkimKey).where(DkimKey.domain_id == domain.id, DkimKey.is_active.is_(True))
-    ).all():
-        other.is_active = False
     key.rotated_at = utcnow_naive()
 
     new_key = DkimKey(
@@ -180,10 +189,17 @@ def rotate_dkim_key(
         bits=key.bits,
         private_key=private_pem,
         public_key=public_pem,
-        is_active=True,
+        is_active=False,
     )
     db.add(new_key)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="DKIM selector already exists for this domain",
+        ) from exc
     audit.record(
         db,
         action=audit.ACTION_DKIM_ROTATE,
@@ -203,6 +219,53 @@ def rotate_dkim_key(
     _refresh_selectors_map(db)  # после commit: свежий снимок БД под локом
     db.refresh(new_key)
     return _key_out(new_key)
+
+
+@router.post("/dkim/{key_id}/activate", response_model=DkimKeyOut)
+def activate_dkim_key(
+    key_id: int,
+    db: Session = Depends(get_db),
+    session: SessionData = Depends(require_session()),
+    ctx: AuditContext = Depends(audit_context),
+) -> DkimKeyOut:
+    """Activate a prepared DKIM key after its TXT record is visible in DNS."""
+    key = db.get(DkimKey, key_id)
+    if key is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="DKIM key not found")
+    domain = db.scalar(
+        select(Domain).where(Domain.id == key.domain_id).with_for_update()
+    )
+    if domain is None:  # pragma: no cover - FK guarantees the domain row
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Domain not found")
+    if not key.is_active:
+        txt_record = txt_record_for_public_key(key.public_key)
+        if not dkim_txt_published(domain.name, key.selector, txt_record):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"TXT-запись {key.selector}._domainkey.{domain.name} ещё не опубликована "
+                    "или не совпадает. Опубликуйте её и повторите активацию."
+                ),
+            )
+        for other in db.scalars(
+            select(DkimKey).where(DkimKey.domain_id == domain.id, DkimKey.is_active.is_(True))
+        ).all():
+            other.is_active = False
+        key.is_active = True
+        audit.record(
+            db,
+            action=audit.ACTION_DKIM_ACTIVATE,
+            admin_id=session.admin_id,
+            entity="dkim_key",
+            entity_id=key.id,
+            details={"domain": domain.name, "selector": key.selector},
+            ip=ctx.ip,
+            user_agent=ctx.user_agent,
+        )
+        db.commit()
+        _refresh_selectors_map(db)
+    db.refresh(key)
+    return _key_out(key)
 
 
 @router.delete("/dkim/{key_id}", response_model=OkResponse)

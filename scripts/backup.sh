@@ -24,7 +24,7 @@ dump_db > "$work/db.sql"
 test -s "$work/db.sql"
 tar --exclude=node_modules --exclude=.venv --exclude=__pycache__ --exclude=dist \
   --exclude=.pytest_cache --exclude=.git -cf - .env docker-compose.yml Makefile README.md \
-  acme admin db docs dovecot fail2ban nginx postfix roundcube rspamd scripts tests |
+  acme admin db docs dovecot fail2ban logrotate nginx postfix postsrsd roundcube rspamd scripts tests |
   tar xf - -C "$work/config"
 restic_args=(-v "$work:/snapshot:ro" -v "$EXCEPTIONS:/snapshot/exceptions:ro")
 for dir in mail dkim certificates acme; do
@@ -36,12 +36,17 @@ mkdir "$work/exceptions"
 # promote a successful run, so scheduled restore checks use complete copies.
 restic backup --tag pending /snapshot --json > "$work.result" || {
   rm -f "$work.result"
+  restic_args=()
+  restic forget --tag pending --prune >/dev/null 2>&1 || true
   exit 1
 }
 snapshot=$(python3 -c 'import json,sys; print(json.loads(sys.stdin.readlines()[-1])["snapshot_id"])' < "$work.result")
 rm -f "$work.result"
 restic_args=()
-restic tag --set mailpoint "$snapshot"
+if ! restic tag --set mailpoint "$snapshot"; then
+  restic forget "$snapshot" --prune >/dev/null 2>&1 || true
+  exit 1
+fi
 restic check
 
 # Copy encrypted snapshots to a separately initialized SFTP repository, if configured.

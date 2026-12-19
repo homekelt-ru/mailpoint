@@ -163,6 +163,9 @@ def update_request_session(request: Request, data: SessionData) -> None:
 def set_auth_cookies(response: Response, sid: str) -> None:
     """Attach the session (HttpOnly) and CSRF (readable) cookies."""
     settings = get_settings()
+    # Миграция со старой версии: удаляем cookies с Path=/ до установки новых.
+    for name in (SESSION_COOKIE, CSRF_COOKIE):
+        response.delete_cookie(name, path="/", samesite="lax", secure=True)
     response.set_cookie(
         SESSION_COOKIE,
         sid,
@@ -170,7 +173,7 @@ def set_auth_cookies(response: Response, sid: str) -> None:
         httponly=True,
         samesite="lax",
         secure=True,
-        path="/",
+        path="/admin",
     )
     response.set_cookie(
         CSRF_COOKIE,
@@ -179,11 +182,12 @@ def set_auth_cookies(response: Response, sid: str) -> None:
         httponly=False,
         samesite="lax",
         secure=True,
-        path="/",
+        path="/admin",
     )
 
 
 def clear_auth_cookies(response: Response) -> None:
-    """Remove both auth cookies."""
-    response.delete_cookie(SESSION_COOKIE, path="/", samesite="lax", secure=True)
-    response.delete_cookie(CSRF_COOKIE, path="/", samesite="lax", secure=True)
+    """Remove both auth cookies (including legacy Path=/ variants)."""
+    for path in ("/admin", "/"):
+        response.delete_cookie(SESSION_COOKIE, path=path, samesite="lax", secure=True)
+        response.delete_cookie(CSRF_COOKIE, path=path, samesite="lax", secure=True)

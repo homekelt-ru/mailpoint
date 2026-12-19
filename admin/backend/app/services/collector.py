@@ -1,6 +1,7 @@
 """Fetch messages from external IMAP/POP3 accounts and deliver them via LMTP."""
 from __future__ import annotations
 
+import base64
 import imaplib
 import ipaddress
 import logging
@@ -21,6 +22,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.models import MailCollector, MailCollectorSeen
 from app.security.secrets import SecretError, decrypt_secret
+from app.services.rspamd import RspamdError, check_message
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +33,30 @@ MAX_RUN_SECONDS = 300
 
 class CollectorError(RuntimeError):
     """A safe error message that can be shown to the administrator."""
+
+
+class _PinnedIMAP4_SSL(imaplib.IMAP4_SSL):
+    """IMAP4_SSL that connects to the address already validated for SSRF."""
+
+    def __init__(self, host: str, port: int, *, address: str, **kwargs):
+        self._pinned_address = address
+        super().__init__(host, port, **kwargs)
+
+    def _create_socket(self, timeout):
+        sock = socket.create_connection((self._pinned_address, self.port), timeout)
+        return self.ssl_context.wrap_socket(sock, server_hostname=self.host)
+
+
+class _PinnedPOP3_SSL(poplib.POP3_SSL):
+    """POP3_SSL that connects to the address already validated for SSRF."""
+
+    def __init__(self, host: str, port: int, *, address: str, **kwargs):
+        self._pinned_address = address
+        super().__init__(host, port, **kwargs)
+
+    def _create_socket(self, timeout):
+        sock = socket.create_connection((self._pinned_address, self.port), timeout)
+        return self.context.wrap_socket(sock, server_hostname=self.host)
 
 
 class _UnixLMTP(smtplib.LMTP):
@@ -69,16 +95,22 @@ def error_message(exc: Exception) -> str:
     return "Ошибка сборщика почты"
 
 
-def _validate_external_host(host: str, port: int) -> None:
-    """Reject external names that resolve to loopback/private/reserved ranges."""
+def _validate_external_host(host: str, port: int) -> list[str]:
+    """Resolve once, reject local/reserved IPs and return addresses for pinning."""
     try:
         addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except OSError as exc:
         raise CollectorError("Не удалось разрешить имя внешнего сервера") from exc
+    approved: list[str] = []
     for _family, _type, _proto, _canonname, sockaddr in addresses:
         address = ipaddress.ip_address(sockaddr[0])
         if not address.is_global:
             raise CollectorError("Внешний сервер указывает на внутренний адрес")
+        if sockaddr[0] not in approved:
+            approved.append(sockaddr[0])
+    if not approved:
+        raise CollectorError("Не удалось разрешить имя внешнего сервера")
+    return sorted(approved, key=lambda value: (":" in value, value))
 
 
 def _envelope_sender(raw: bytes) -> str:
@@ -89,10 +121,46 @@ def _envelope_sender(raw: bytes) -> str:
     return address if "@" in address else ""
 
 
+def _strip_spam_status(raw: bytes) -> bytes:
+    """Remove untrusted X-Spam-Status headers (including folded continuations)."""
+    separator = b"\r\n\r\n" if b"\r\n\r\n" in raw else b"\n\n"
+    head, found, body = raw.partition(separator)
+    if not found:
+        return raw
+    kept: list[bytes] = []
+    skipping = False
+    for line in head.splitlines(keepends=True):
+        if skipping and line[:1] in (b" ", b"\t"):
+            continue
+        skipping = False
+        if line.lower().startswith(b"x-spam-status:"):
+            skipping = True
+            continue
+        kept.append(line)
+    # head не содержит финального разделителя; не добавляем лишний CRLF/LF.
+    return b"".join(kept).rstrip(b"\r\n") + separator + body
+
+
+def _scan_for_spam(raw: bytes) -> bytes:
+    """Scan via Rspamd and prepend a trusted X-Spam-Status for Dovecot sieve."""
+    settings = get_settings()
+    if not settings.rspamd_password:
+        return raw
+    cleaned = _strip_spam_status(raw)
+    try:
+        spam, score, required = check_message(cleaned)
+    except RspamdError as exc:
+        raise CollectorError("Не удалось проверить письмо антиспамом") from exc
+    status = "Yes" if spam else "No"
+    header = f"X-Spam-Status: {status}, score={score:.1f} required={required:.1f}\r\n".encode()
+    return header + cleaned
+
+
 def _deliver(recipient: str, raw: bytes) -> None:
     settings = get_settings()
     if not raw.strip():
         raise CollectorError("Пустое письмо от внешнего сервера")
+    raw = _scan_for_spam(raw)
     sender = _envelope_sender(raw)
     if settings.lmtp_socket:
         path = Path(settings.lmtp_socket)
@@ -116,11 +184,12 @@ def collect(collector: MailCollector, db: Session) -> tuple[int, bool]:
         raise CollectorError("Ящик работает только на отправку")
     if mailbox.domain is not None and not mailbox.domain.is_active:
         raise CollectorError("Домен отключён")
-    _validate_external_host(collector.host, collector.port)
+    resolved = _validate_external_host(collector.host, collector.port)
+    addresses = resolved if isinstance(resolved, list) else []
     password = decrypt_secret(collector.password_enc)
     if collector.protocol == "pop3":
-        return _collect_pop3(collector, db, password, mailbox.email)
-    return _collect_imap(collector, db, password, mailbox.email)
+        return _collect_pop3(collector, db, password, mailbox.email, addresses)
+    return _collect_imap(collector, db, password, mailbox.email, addresses)
 
 
 def _imap_message_size(client: imaplib.IMAP4, uid: int) -> int | None:
@@ -149,16 +218,58 @@ def _imap_baseline(client: imaplib.IMAP4) -> int:
     return max(uids, default=0)
 
 
+def _imap_utf7_encode(value: str) -> str:
+    """Encode an IMAP mailbox name using modified UTF-7 (RFC 3501)."""
+    out: list[str] = []
+    buffer: list[str] = []
+
+    def flush() -> None:
+        if not buffer:
+            return
+        encoded = base64.b64encode("".join(buffer).encode("utf-16-be")).decode("ascii")
+        encoded = encoded.rstrip("=").replace("/", ",")
+        out.append("&" + encoded + "-")
+        buffer.clear()
+
+    for char in value:
+        if ord(char) < 128:
+            flush()
+            out.append("&-" if char == "&" else char)
+        else:
+            buffer.append(char)
+    flush()
+    return "".join(out)
+
+
+def _imap_login(client: imaplib.IMAP4, username: str, password: str) -> None:
+    if username.isascii() and password.isascii():
+        client.login(username, password)
+        return
+    def authenticate(_challenge: bytes) -> bytes:
+        return b"\x00" + username.encode("utf-8") + b"\x00" + password.encode("utf-8")
+    status, _data = client.authenticate("PLAIN", authenticate)
+    if status != "OK":
+        raise CollectorError("Внешний IMAP-сервер отклонил подключение или вход")
+
+
 def _collect_imap(
-    collector: MailCollector, db: Session, password: str, recipient: str
+    collector: MailCollector, db: Session, password: str, recipient: str,
+    addresses: list[str] | None = None,
 ) -> tuple[int, bool]:
     context = ssl.create_default_context()
-    client = imaplib.IMAP4_SSL(
-        collector.host, collector.port, ssl_context=context, timeout=20
-    )
+    if addresses:
+        client = _PinnedIMAP4_SSL(
+            collector.host, collector.port, address=addresses[0],
+            ssl_context=context, timeout=20,
+        )
+    else:
+        client = imaplib.IMAP4_SSL(
+            collector.host, collector.port, ssl_context=context, timeout=20
+        )
     try:
-        client.login(collector.username, password)
-        status, _ = client.select(f'"{collector.folder}"', readonly=False)
+        _imap_login(client, collector.username, password)
+        encoded_folder = _imap_utf7_encode(collector.folder)
+        status, _ = client.select(f'"{encoded_folder}"', readonly=False)
         if status != "OK":
             raise CollectorError("Не удалось открыть папку внешнего ящика")
         response, uidvalidity_data = client.response("UIDVALIDITY")
@@ -197,9 +308,13 @@ def _collect_imap(
                 break
             size = _imap_message_size(client, uid)
             if size is not None and size > MAX_MESSAGE_BYTES:
-                raise CollectorError(
-                    f"Письмо UID {uid} больше {MAX_MESSAGE_BYTES // (1024 * 1024)} МБ"
+                logger.warning(
+                    "Collector %s skipped oversized IMAP message UID %s (%s bytes)",
+                    collector.id, uid, size,
                 )
+                collector.last_uid = uid
+                db.commit()
+                continue
             status, parts = client.uid("fetch", str(uid), "(BODY.PEEK[])")
             raw = next(
                 (part[1] for part in parts if isinstance(part, tuple) and len(part) > 1),
@@ -211,13 +326,14 @@ def _collect_imap(
             collector.last_uid = uid
             collector.last_messages += 1
             db.commit()
+            if collector.delete_after_fetch:
+                status_del, _ = client.uid("store", str(uid), "+FLAGS", "(\\Deleted)")
+                if status_del != "OK":
+                    raise CollectorError("Не удалось пометить письмо удалённым на сервере")
             delivered.append(uid)
 
         if collector.delete_after_fetch and delivered:
             uid_set = ",".join(str(uid) for uid in delivered)
-            status, _ = client.uid("store", uid_set, "+FLAGS", "(\\Deleted)")
-            if status != "OK":
-                raise CollectorError("Не удалось пометить письма удалёнными на сервере")
             try:
                 status, _ = client.uid("expunge", uid_set)
             except imaplib.IMAP4.error:
@@ -240,23 +356,37 @@ def _collect_imap(
 
 def _pop3_message_size(client: poplib.POP3, number: int) -> int | None:
     try:
-        _response, lines, _octets = client.list(number)
+        response = client.list(number)
     except poplib.error_proto:
         return None
-    for line in lines:
-        parts = line.split()
-        if len(parts) >= 2 and parts[1].isdigit():
-            return int(parts[1])
+    if isinstance(response, bytes):
+        response = response.decode("ascii", "replace")
+    if isinstance(response, tuple):
+        # Совместимость с простыми тестовыми/сторонними реализациями.
+        response = " ".join(
+            part.decode("ascii", "replace") if isinstance(part, bytes) else str(part)
+            for part in response if part is not None
+        )
+    parts = str(response).split()
+    if len(parts) >= 3 and parts[0].upper() == "+OK" and parts[2].isdigit():
+        return int(parts[2])
     return None
 
 
 def _collect_pop3(
-    collector: MailCollector, db: Session, password: str, recipient: str
+    collector: MailCollector, db: Session, password: str, recipient: str,
+    addresses: list[str] | None = None,
 ) -> tuple[int, bool]:
     context = ssl.create_default_context()
-    client = poplib.POP3_SSL(
-        collector.host, collector.port, timeout=20, context=context
-    )
+    if addresses:
+        client = _PinnedPOP3_SSL(
+            collector.host, collector.port, address=addresses[0],
+            timeout=20, context=context,
+        )
+    else:
+        client = poplib.POP3_SSL(
+            collector.host, collector.port, timeout=20, context=context
+        )
     try:
         client.user(collector.username)
         client.pass_(password)
@@ -303,9 +433,13 @@ def _collect_pop3(
                 break
             size = _pop3_message_size(client, number)
             if size is not None and size > MAX_MESSAGE_BYTES:
-                raise CollectorError(
-                    f"Письмо больше {MAX_MESSAGE_BYTES // (1024 * 1024)} МБ"
+                logger.warning(
+                    "Collector %s skipped oversized POP3 message UIDL %s (%s bytes)",
+                    collector.id, uidl, size,
                 )
+                db.add(MailCollectorSeen(collector_id=collector.id, uidl=uidl[:255]))
+                db.commit()
+                continue
             _response, lines, _octets = client.retr(number)
             _deliver(recipient, b"\r\n".join(lines) + b"\r\n")
             collector.last_messages += 1

@@ -20,7 +20,8 @@ for tpl in /etc/dovecot/sql-templates/*.ext; do
 done
 
 mkdir -p /var/mail/vhosts
-chown -R vmail:vmail /var/mail/vhosts
+# Владелец корня уже vmail; рекурсивный chown на большом архиве замедляет старт.
+chown vmail:vmail /var/mail/vhosts
 
 mkdir -p /lmtp
 chown vmail:mpanel /lmtp 2>/dev/null || true

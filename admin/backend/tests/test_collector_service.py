@@ -107,7 +107,7 @@ def test_pop3_only_new_skips_existing(db: Session, monkeypatch) -> None:
             return "+OK", list(state["lines"]), 0
 
         def list(self, number):
-            return "+OK", [b"1 100"], 0
+            return f"+OK {number} 100"
 
         def retr(self, number):
             return "+OK", [b"From: a@example.org", b"Subject: hi", b"", b"body"], 0
@@ -207,7 +207,8 @@ def test_imap_batch_and_cursor(db: Session, monkeypatch) -> None:
     assert len(delivered) == 3
     assert collector.last_uid == 3
     assert collector.uid_validity == 77
-    assert deleted == ["store", "expunge"]
+    assert deleted.count("store") == 3
+    assert deleted[-1] == "expunge"
     assert service._envelope_sender(delivered[0]) == "a@example.org"
 
 
@@ -256,6 +257,106 @@ def test_imap_has_more_and_uidvalidity_reset(db: Session, monkeypatch) -> None:
     assert len(delivered) == service.MAX_MESSAGES_PER_RUN
 
 
+def test_imap_skips_oversized_message(db: Session, monkeypatch) -> None:
+    delivered: list[bytes] = []
+
+    class FakeIMAP:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def login(self, username, password):
+            pass
+
+        def select(self, folder, readonly=False):
+            return "OK", [b"1"]
+
+        def response(self, key):
+            return "UIDVALIDITY", [b"42"]
+
+        def uid(self, command, *args):
+            if command == "search":
+                return "OK", [b"7 8"]
+            if command == "fetch":
+                if args[-1] == "(RFC822.SIZE)":
+                    uid = int(args[0])
+                    size = 30_000_000 if uid == 7 else 100
+                    return "OK", [f"1 (RFC822.SIZE {size})".encode()]
+                return "OK", [(b"x", b"From: a@example.org\r\n\r\nbody")]
+            raise AssertionError(command)
+
+        def logout(self):
+            pass
+
+    monkeypatch.setattr(service.imaplib, "IMAP4_SSL", FakeIMAP)
+    monkeypatch.setattr(service, "decrypt_secret", lambda _: "app-password")
+    monkeypatch.setattr(service, "_deliver", lambda recipient, raw: delivered.append(raw))
+    monkeypatch.setattr(service, "_validate_external_host", lambda host, port: None)
+    collector = _collector(db, "imap")
+    collector.uid_validity = 42
+    collector.last_uid = 0
+    db.commit()
+
+    count, has_more = service.collect(collector, db)
+    assert count == 1
+    assert has_more is False
+    assert collector.last_uid == 8
+    assert len(delivered) == 1
+
+
+def test_pop3_skips_oversized_message(db: Session, monkeypatch) -> None:
+    delivered: list[bytes] = []
+
+    class FakePOP3:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def user(self, username):
+            pass
+
+        def pass_(self, password):
+            pass
+
+        def uidl(self):
+            return "+OK", [b"1 big-uidl", b"2 small-uidl"], 0
+
+        def list(self, number):
+            size = 30_000_000 if number == 1 else 100
+            return f"+OK {number} {size}"
+
+        def retr(self, number):
+            return "+OK", [b"From: a@example.org", b"", b"body"], 0
+
+        def dele(self, number):
+            pass
+
+        def quit(self):
+            pass
+
+    monkeypatch.setattr(service.poplib, "POP3_SSL", FakePOP3)
+    monkeypatch.setattr(service, "decrypt_secret", lambda _: "app-password")
+    monkeypatch.setattr(service, "_deliver", lambda recipient, raw: delivered.append(raw))
+    monkeypatch.setattr(service, "_validate_external_host", lambda host, port: None)
+    collector = _collector(db, "pop3")
+
+    count, has_more = service.collect(collector, db)
+    assert count == 1
+    assert has_more is False
+    assert len(delivered) == 1
+    assert db.query(MailCollectorSeen).filter_by(collector_id=collector.id).count() == 2
+
+
+def test_imap_utf7_and_spam_header_filter() -> None:
+    assert service._imap_utf7_encode("INBOX") == "INBOX"
+    assert service._imap_utf7_encode("A&B") == "A&-B"
+    assert service._imap_utf7_encode("Папка") == "&BB8EMAQ,BDoEMA-"
+    raw = b"From: a@example.org\r\nX-Spam-Status: Yes\r\n\tfolded\r\nSubject: hi\r\n\r\nbody"
+    cleaned = service._strip_spam_status(raw)
+    assert b"X-Spam-Status" not in cleaned
+    assert b"Subject: hi" in cleaned
+    raw_last = b"From: a@example.org\r\nSubject: hi\r\nX-Spam-Status: Yes\r\n\r\ntext\r\n\r\nmore"
+    assert service._strip_spam_status(raw_last) == b"From: a@example.org\r\nSubject: hi\r\n\r\ntext\r\n\r\nmore"
+
+
 def test_pop3_uidl_dedup(db: Session, monkeypatch) -> None:
     delivered: list[bytes] = []
 
@@ -276,7 +377,7 @@ def test_pop3_uidl_dedup(db: Session, monkeypatch) -> None:
             return "+OK", [b"1 uid-one", b"2 uid-two"], 0
 
         def list(self, number):
-            return "+OK", [b"1 100"], 0
+            return f"+OK {number} 100"
 
         def retr(self, number):
             return "+OK", [b"From: a@example.org", b"Subject: hi", b"", b"body"], 0

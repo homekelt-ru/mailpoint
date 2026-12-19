@@ -2,7 +2,6 @@
 import socket
 import struct
 import urllib.request
-import time
 import json
 from pathlib import Path
 
@@ -30,5 +29,5 @@ tmp = status.with_suffix(".tmp")
 tmp.write_text(json.dumps(dict(updated=updated, count=count)))
 tmp.chmod(0o644)
 tmp.replace(status)
-if not count or time.time() - updated > 86400:
-    raise SystemExit("Spamhaus DROP missing or older than 24h")
+# DROP is an external feed: its freshness is shown in the admin dashboard,
+# but must not block rspamd/postfix/nginx startup or restore operations.

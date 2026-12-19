@@ -212,6 +212,13 @@ def test_alias_crud(client: TestClient, db: Session) -> None:
     )
     assert invalid.status_code == 422
 
+    foreign = client.post(
+        f"{API}/aliases",
+        json={"domain_id": domain["id"], "source": "sales@other.example", "destination": "alice@example.com"},
+        headers=headers,
+    )
+    assert foreign.status_code == 400
+
     # Catch-all form @domain is allowed.
     catchall = client.post(
         f"{API}/aliases",

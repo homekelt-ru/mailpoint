@@ -17,8 +17,8 @@ check "root только по ключу" \
 
 echo "═══ Firewall ═══════════════════════════════════════════"
 check "firewalld активен" "systemctl is-active firewalld"
-check "лишние порты закрыты" \
-  "! firewall-cmd --list-ports | grep -qE '(3306|6379|11332|11334|9090|8000)'"
+check "служебные порты не слушаются на хосте" \
+  "! ss -ltn | grep -qE ':(3306|6379|11332|11334|9090|8000)[[:space:]]'"
 
 echo "═══ TLS ═════════════════════════════════════════════════"
 check "SSLv3 отклоняется"  "! openssl s_client -ssl3 -connect 127.0.0.1:993 </dev/null 2>&1 | grep -q 'BEGIN CERTIFICATE'"

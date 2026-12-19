@@ -354,9 +354,10 @@ def test_twofa_setup_requires_password_when_already_enabled(
     # The old secret stays in effect until the new one is confirmed.
     client.post(f"{API}/auth/logout", headers=csrf_headers(client))
     headers = _login_pending(client, email)
+    # A fresh time step is required: replaying the previous accepted code is rejected.
     confirmed = client.post(
         f"{API}/auth/twofa",
-        json={"code": pyotp.TOTP(old_secret).now()},
+        json={"code": pyotp.TOTP(old_secret).at(time.time() + 30)},
         headers=headers,
     )
     assert confirmed.status_code == 200
@@ -562,3 +563,46 @@ def test_queue_item_reads_message_size() -> None:
     assert item.size == 42
     plain = QueueItem.model_validate({"id": "A1B2C3D4", "size": 7})
     assert plain.size == 7
+
+
+def test_totp_replay_and_password_cycle_do_not_bypass_lockout(
+    client: TestClient, db: Session
+) -> None:
+    email = "totp-replay@example.com"
+    admin = make_admin(db, email=email, password=PASSWORD)
+    secret = _enable_2fa(client, email)
+    headers = _login_pending(client, email)
+    code = pyotp.TOTP(secret).now()
+    confirmed = client.post(f"{API}/auth/twofa", json={"code": code}, headers=headers)
+    assert confirmed.status_code == 200
+    client.post(f"{API}/auth/logout", headers=csrf_headers(client))
+
+    # The same accepted TOTP step cannot be replayed in a new login.
+    headers = _login_pending(client, email)
+    replay = client.post(f"{API}/auth/twofa", json={"code": code}, headers=headers)
+    assert replay.status_code == 401
+
+    # Three more wrong codes leave four failures; re-entering the password must
+    # not reset the counter, so the next wrong code locks the account.
+    for _ in range(3):
+        clear_totp_limits(admin.id)
+        wrong = client.post(f"{API}/auth/twofa", json={"code": "000000"}, headers=headers)
+        assert wrong.status_code == 401
+    db.expire_all()
+    stored = db.scalar(select(Admin).where(Admin.email == email))
+    assert stored is not None and stored.failed_logins == 4
+
+    client.post(f"{API}/auth/logout", headers=csrf_headers(client))
+    headers = _login_pending(client, email)
+    db.expire_all()
+    stored = db.scalar(select(Admin).where(Admin.email == email))
+    assert stored is not None and stored.failed_logins == 4
+
+    clear_totp_limits(admin.id)
+    last_wrong = client.post(f"{API}/auth/twofa", json={"code": "000000"}, headers=headers)
+    assert last_wrong.status_code == 401
+    clear_totp_limits(admin.id)
+    blocked = client.post(
+        f"{API}/auth/twofa", json={"code": pyotp.TOTP(secret).now()}, headers=headers
+    )
+    assert blocked.status_code == 403

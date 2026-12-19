@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api import dkim as dkim_api
 from app.config import get_settings
 from app.models import DkimKey
 from tests.helpers import API, csrf_headers, login, make_admin
@@ -63,11 +64,11 @@ def test_dkim_generate_and_rotate(
     rotated = client.post(f"{API}/dkim/{key['id']}/rotate", headers=headers)
     assert rotated.status_code == 200
     rotated_key = rotated.json()
-    # Rotation creates a new key with a fresh selector; the old key stays
-    # around (inactive) so its DNS record keeps verifying during propagation.
+    # Rotation prepares an inactive key with a fresh selector; the old key
+    # keeps signing until the new TXT record is published and activated.
     assert rotated_key["id"] != key["id"]
     assert rotated_key["selector"] == "mailpoint2026-r2"
-    assert rotated_key["is_active"] is True
+    assert rotated_key["is_active"] is False
     assert rotated_key["rotated_at"] is None
     assert rotated_key["txt_record"] != key["txt_record"]
     assert (tmp_path / "example.com.mailpoint2026-r2.key").is_file()
@@ -75,13 +76,28 @@ def test_dkim_generate_and_rotate(
     db.expire_all()
     rows = {row.selector: row for row in db.scalars(select(DkimKey)).all()}
     assert set(rows) == {"mailpoint2026", "mailpoint2026-r2"}
-    assert rows["mailpoint2026"].is_active is False
+    assert rows["mailpoint2026"].is_active is True
     assert rows["mailpoint2026"].rotated_at is not None
-    assert rows["mailpoint2026-r2"].is_active is True
+    assert rows["mailpoint2026-r2"].is_active is False
 
-    # rspamd's selector map always points to the active key.
     selectors_map = tmp_path / "selectors.map"
     assert selectors_map.is_file()
+    assert selectors_map.read_text() == "example.com mailpoint2026\n"
+
+    # Activation is refused until DNS contains the new TXT record.
+    monkeypatch.setattr(dkim_api, "dkim_txt_published", lambda *_: False)
+    not_ready = client.post(f"{API}/dkim/{rotated_key['id']}/activate", headers=headers)
+    assert not_ready.status_code == 409
+
+    monkeypatch.setattr(dkim_api, "dkim_txt_published", lambda *_: True)
+    activated = client.post(f"{API}/dkim/{rotated_key['id']}/activate", headers=headers)
+    assert activated.status_code == 200
+    assert activated.json()["is_active"] is True
+
+    db.expire_all()
+    rows = {row.selector: row for row in db.scalars(select(DkimKey)).all()}
+    assert rows["mailpoint2026"].is_active is False
+    assert rows["mailpoint2026-r2"].is_active is True
     assert selectors_map.read_text() == "example.com mailpoint2026-r2\n"
     assert oct(selectors_map.stat().st_mode & 0o777) == "0o644"
 

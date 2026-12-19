@@ -1,6 +1,8 @@
 """Test helpers: fake Redis and object/API construction shortcuts."""
 from __future__ import annotations
 
+import threading
+
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
@@ -18,6 +20,7 @@ class FakeRedis:
     def __init__(self) -> None:
         self.store: dict[str, str] = {}
         self.sets: dict[str, set[str]] = {}
+        self._lock = threading.Lock()
 
     def get(self, key: str) -> str | None:
         return self.store.get(key)
@@ -74,6 +77,18 @@ class FakeRedis:
 
     def smembers(self, key: str) -> set[str]:
         return set(self.sets.get(key, set()))
+
+    def eval(self, script: str, numkeys: int, *args: str) -> int:
+        # Emulation of the atomic TOTP compare-and-set Lua script.
+        assert numkeys == 1 and len(args) >= 3
+        key, step_raw, ttl_raw = args[0], args[1], args[2]
+        with self._lock:
+            last = int(self.store.get(key, "-1"))
+            step = int(step_raw)
+            if step <= last:
+                return 0
+            self.store[key] = str(step)
+            return 1
 
     def flushall(self) -> None:
         self.store.clear()
@@ -132,10 +147,11 @@ def csrf_headers(client: TestClient) -> dict[str, str]:
     return {"X-CSRF-Token": token}
 
 
-def clear_login_limits(email: str = "admin@example.com") -> None:
+def clear_login_limits(email: str = "admin@example.com", ip: str = "testclient") -> None:
     """Simulate a fresh rate-limit window (Redis counters expire after 60s)."""
+    reset_rate_limit("login_email", f"{email}|{ip}")
     reset_rate_limit("login_email", email)
-    reset_rate_limit("login_ip", "testclient")
+    reset_rate_limit("login_ip", ip)
 
 
 def clear_totp_limits(admin_id: int) -> None:
