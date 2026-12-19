@@ -6,6 +6,15 @@
   html {
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    /* Нативные контролы (списки select, полосы прокрутки, автозаполнение)
+       следуют теме панели, а не системной теме macOS. */
+    color-scheme: light;
+  }
+
+  html.dark {
+    color-scheme: dark;
   }
 
   body {
@@ -21,6 +30,35 @@
   textarea,
   button {
     font: inherit;
+  }
+
+  /* Safari/Chrome заливают автозаполненные поля светлым фоном с тёмным текстом,
+     в тёмной теме это нечитаемо. Фон перекрывается внутренней тенью. */
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus,
+  textarea:-webkit-autofill,
+  select:-webkit-autofill {
+    -webkit-text-fill-color: theme('colors.slate.900');
+    -webkit-box-shadow: 0 0 0 1000px theme('colors.indigo.50') inset;
+    caret-color: theme('colors.slate.900');
+    transition: background-color 9999s ease-out 0s;
+  }
+
+  .dark input:-webkit-autofill,
+  .dark input:-webkit-autofill:hover,
+  .dark input:-webkit-autofill:focus,
+  .dark textarea:-webkit-autofill,
+  .dark select:-webkit-autofill {
+    -webkit-text-fill-color: theme('colors.slate.100');
+    -webkit-box-shadow: 0 0 0 1000px theme('colors.slate.800') inset;
+    caret-color: theme('colors.slate.100');
+  }
+
+  /* Иконка ключа/контакта Safari внутри поля не должна наезжать на иконку слева. */
+  input::-webkit-credentials-auto-fill-button,
+  input::-webkit-contacts-auto-fill-button {
+    margin-left: 4px;
   }
 }
 

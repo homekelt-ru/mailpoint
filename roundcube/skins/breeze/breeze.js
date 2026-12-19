@@ -30,6 +30,12 @@
     // texts live in plugins/tw_folders/localization (the plugin sends them to every page)
     function t(key) { return rcmail.gettext(key, 'tw_folders'); }
     function locale() { return (rcmail.env.locale || 'en_US').replace('_', '-'); }
+    // IME (китайский/японский ввод на macOS): Enter/Escape во время композиции
+    // относятся к вводу, а не к кнопкам и диалогам. WebKit сообщает keyCode 229.
+    function isImeEvent(e) {
+        var oe = e.originalEvent || e;
+        return !!(oe.isComposing || oe.keyCode === 229 || e.keyCode === 229);
+    }
 
     function avatar(name) {
         var h = 0;
@@ -61,7 +67,7 @@
         // the editor fills the panel instead of growing with the text (ui.js adds autoresize)
         o.config.plugins = String(o.config.plugins || '').replace(/\bautoresize\b/, '');
         o.config.content_style = (o.config.content_style || '')
-            + ' body { font-family: Inter, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; font-size: 14px; color: #0a1b39; }'
+            + ' body { font-family: Inter, -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-size: 14px; color: #0a1b39; }'
             + ' pre, .pre { font-family: inherit; white-space: pre-wrap; }';
         o.config.menubar = false;
         o.config.statusbar = false;
@@ -604,7 +610,7 @@
 
     // the page field: Enter (or leaving it) opens that page
     $(document).on('keydown change', '#tw-page-input', function(e) {
-        if (e.type == 'keydown' && e.key != 'Enter')
+        if (e.type == 'keydown' && (e.key != 'Enter' || isImeEvent(e)))
             return;
         var n = Math.min(Math.max(parseInt(this.value, 10) || 1, 1), rcmail.env.pagecount || 1);
         if (n != rcmail.env.current_page)
@@ -618,10 +624,12 @@
     // list.js treats every <tr> of the table as a message, extra rows would break keyboard navigation.
     function decorate() {
         var now = new Date(),
-            today = new Date(now.getFullYear(), now.getMonth(), now.getDate()),
-            yesterday = new Date(today - 864e5),
-            week = new Date(today - ((today.getDay() + 6) % 7) * 864e5),
-            prev_week = new Date(week - 7 * 864e5),
+            day = now.getDate(),
+            week_offset = (now.getDay() + 6) % 7,
+            today = new Date(now.getFullYear(), now.getMonth(), day),
+            yesterday = new Date(now.getFullYear(), now.getMonth(), day - 1),
+            week = new Date(now.getFullYear(), now.getMonth(), day - week_offset),
+            prev_week = new Date(now.getFullYear(), now.getMonth(), day - week_offset - 7),
             month = new Date(now.getFullYear(), now.getMonth(), 1),
             prev_month = new Date(now.getFullYear(), now.getMonth() - 1, 1),
             by_date = !rcmail.env.sort_col || rcmail.env.sort_col == 'date' || rcmail.env.sort_col == 'arrival',
@@ -765,7 +773,7 @@
                 .appendTo(list);
         });
         current.on('click', function() { open(list.prop('hidden')); });
-        box.on('keydown', function(e) { if (e.key == 'Escape' && !list.prop('hidden')) { open(false); current.focus(); return false; } });
+        box.on('keydown', function(e) { if (e.key == 'Escape' && !isImeEvent(e) && !list.prop('hidden')) { open(false); current.focus(); return false; } });
         $(document).on('mousedown.twpick', function(e) { if (!$(e.target).closest(box).length) open(false); });
 
         box.append(current, list);
@@ -882,7 +890,7 @@
         }
         icons.on('change', function(e, v) { icon = v; update(); });
         colors.on('change', function(e, v) { color = v; paint(); update(); });
-        name.on('input', update).on('keydown', function(e) { if (e.key == 'Enter' && !submit.prop('disabled')) submit.click(); });
+        name.on('input', update).on('keydown', function(e) { if (e.key == 'Enter' && !isImeEvent(e) && !submit.prop('disabled')) submit.click(); });
         parent_sel.on('change', update);
 
         function close() {
@@ -939,7 +947,7 @@
             submit
         );
         overlay.on('mousedown', function(e) { if (e.target === this) close(); }).appendTo(document.body);
-        $(document).on('keydown.twmodal', function(e) { if (e.key == 'Escape' && !modal.find('.tw-pick-list:not([hidden])').length) close(); });
+        $(document).on('keydown.twmodal', function(e) { if (e.key == 'Escape' && !isImeEvent(e) && !modal.find('.tw-pick-list:not([hidden])').length) close(); });
         paint();
         initial = state();
         update();
@@ -1168,7 +1176,7 @@
                     var c = $(this).data('c');
                     TW.openCompose({_to: c[0] ? '"' + c[0].replace(/"/g, '') + '" <' + c[1] + '>' : c[1]});
                 })
-                .on('keydown', 'li', function(e) { e.key == 'Enter' && $(this).click(); })
+                .on('keydown', 'li', function(e) { e.key == 'Enter' && !isImeEvent(e) && $(this).click(); })
                 .on('click', '.tw-contact-add', function(e) {
                     var c = $(this).closest('li').data('c');
                     $(this).prop('disabled', true);
@@ -1225,7 +1233,7 @@
             render();
         });
         $(document).on('keydown', function(e) {
-            if (e.key == 'Escape' && panel && !panel.prop('hidden') && !$('.tw-menu:not([hidden])').length)
+            if (e.key == 'Escape' && !isImeEvent(e) && panel && !panel.prop('hidden') && !$('.tw-menu:not([hidden])').length)
                 toggle();
         });
         link.prop('onclick', null).on('click', function(e) {
@@ -1510,7 +1518,7 @@
             close_menus();
     }, 0); });
     $(document).on('keydown', function(e) {
-        if (e.key == 'Escape' && $('.tw-menu:not([hidden])').length) {
+        if (e.key == 'Escape' && !isImeEvent(e) && $('.tw-menu:not([hidden])').length) {
             close_menus();
             return false;
         }

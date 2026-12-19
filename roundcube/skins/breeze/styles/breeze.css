@@ -21,7 +21,7 @@
     --tw-top: 64px;
     --tw-aside: 250px;
     --tw-radius: 16px;
-    --tw-font: Inter, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    --tw-font: Inter, -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 
 html, body { background: var(--tw-bg); }
@@ -211,7 +211,7 @@ body.tw-split #mailtoolbar .tw-back { display: none; }
 .tw-splitter:focus-visible::after,
 body.tw-resizing .tw-splitter::after { background: var(--tw-accent); }
 .tw-splitter:focus-visible { outline: 0; }
-body.tw-resizing { cursor: row-resize; user-select: none; }
+body.tw-resizing { cursor: row-resize; -webkit-user-select: none; user-select: none; }
 body.tw-resizing.tw-resizing-v { cursor: col-resize; }
 body.tw-resizing iframe { pointer-events: none; } /* frames would swallow mousemove while dragging */
 
@@ -822,7 +822,7 @@ body.action-preview, body.action-show { background: #fff; }
 .tw-compose.tw-max { right: 50%; bottom: 50%; transform: translate(50%, 50%); width: min(1100px, calc(100vw - 48px)); height: calc(100vh - 48px); border-radius: 16px; }
 .tw-compose.tw-min { height: 64px; width: 320px; cursor: pointer; }
 /* dragged by the header (breeze.js): wide screens and the normal size only; clamp keeps it on screen after a resize */
-.tw-compose-head { user-select: none; }
+.tw-compose-head { -webkit-user-select: none; user-select: none; }
 html.layout-large .tw-compose:not(.tw-min) .tw-compose-head,
 html.layout-normal .tw-compose:not(.tw-min) .tw-compose-head { cursor: move; }
 html.layout-large .tw-compose.tw-max.tw-max-moved,
@@ -2646,9 +2646,9 @@ body.tw-in-trash .tw-listbar .tw-purge { display: inline-flex; }
 
 /* search box: a text cursor only inside the input; its buttons (unread, options, clear) and the gaps around them
    are not a place to type */
-.searchbar { cursor: default; user-select: none; }
+.searchbar { cursor: default; -webkit-user-select: none; user-select: none; }
 .searchbar a.button, .searchbar a.button * { cursor: pointer; }
-.searchbar form input { cursor: text; user-select: text; }
+.searchbar form input { cursor: text; -webkit-user-select: text; user-select: text; }
 /* list options panel: labels on one line */
 #tw-listopts-menu .tw-opt > span { white-space: nowrap; }
 /* list options and compose options panels, in the look of "Период": no lines between rows, light compact selects */

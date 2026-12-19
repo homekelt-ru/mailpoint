@@ -32,22 +32,52 @@ const sizeClasses: Record<NonNullable<ModalProps['size']>, string> = {
 export function Modal({ open, onClose, title, description, children, footer, size = 'md' }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const lastPointerTargetRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+
+  // Safari при клике мышью не всегда переводит фокус на кнопку, поэтому
+  // дополнительно запоминаем элемент под pointerdown до открытия диалога.
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target instanceof Element
+        ? event.target.closest<HTMLElement>('button, a[href], input, select, textarea, [tabindex]')
+        : null;
+      if (target && !dialogRef.current?.contains(target)) lastPointerTargetRef.current = target;
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => document.removeEventListener('pointerdown', onPointerDown, true);
+  }, []);
+
+  // Запоминаем кнопку-инициатор до коммита: дочерний autoFocus успевает
+  // перевести фокус внутрь диалога ещё до запуска useEffect.
+  if (open && !wasOpenRef.current) {
+    const active = document.activeElement;
+    previousFocusRef.current =
+      active instanceof HTMLElement && active !== document.body
+        ? active
+        : lastPointerTargetRef.current;
+  }
+  wasOpenRef.current = open;
 
   useEffect(() => {
     if (!open) return;
     const dialog = dialogRef.current;
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
     const focusable = () =>
       dialog ? Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)) : [];
-    const initial = focusable()[0];
-    (initial ?? dialog)?.focus();
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement && dialog?.contains(active))) {
+      const preferred = dialog?.querySelector<HTMLElement>('[autofocus]') ?? focusable()[0];
+      (preferred ?? dialog)?.focus();
+    }
 
     const onKeyDown = (event: KeyboardEvent) => {
+      // Escape во время набора через IME (японская/китайская раскладка macOS)
+      // отменяет composition, а не закрывает окно.
       if (event.key === 'Escape') {
+        if (event.isComposing) return;
         event.preventDefault();
         onCloseRef.current();
         return;
@@ -82,14 +112,14 @@ export function Modal({ open, onClose, title, description, children, footer, siz
       document.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = previousOverflow;
       const previous = previousFocusRef.current;
-      if (previous?.isConnected) previous.focus();
+      if (previous?.isConnected) previous.focus({ preventScroll: true });
     };
   }, [open]);
 
   if (!open) return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-4 sm:items-center">
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto overscroll-contain p-4">
       <div
         aria-hidden="true"
         onClick={onClose}
@@ -102,7 +132,7 @@ export function Modal({ open, onClose, title, description, children, footer, siz
         aria-label={title}
         tabIndex={-1}
         className={cn(
-          'relative z-10 w-full rounded-2xl border border-slate-200 bg-white shadow-panel animate-zoom-in',
+          'relative z-10 my-auto w-full rounded-2xl border border-slate-200 bg-white shadow-panel animate-zoom-in',
           'dark:border-slate-800 dark:bg-slate-900',
           sizeClasses[size],
         )}

@@ -25,7 +25,7 @@ import { Modal } from '../components/Modal';
 import { PageHeader } from '../components/PageHeader';
 import { Select } from '../components/Select';
 import { Tabs } from '../components/Tabs';
-import { formatDateTime, formatRelative } from '../lib/utils';
+import { formatDateTime, formatRelative, parseServerDate } from '../lib/utils';
 import { useToast } from '../store/toast';
 import { useAuth } from '../store/auth';
 
@@ -390,7 +390,7 @@ function TlsTab({ domain }: { domain: Domain }) {
   const job = data?.automation;
   const busy = !!job && ['queued', 'checking', 'issuing'].includes(job.phase);
   const active = data?.issuer_type === 'letsencrypt' && data.mail_host_covered
-    && (data.days_left ?? -1) >= 0 && Date.parse(data.not_before ?? '') <= Date.now();
+    && (data.days_left ?? -1) >= 0 && (parseServerDate(data.not_before)?.getTime() ?? Infinity) <= Date.now();
   useEffect(() => {
     if (!job || loading) return;
     const timer = window.setTimeout(refetch, busy ? 3000 : 30000);

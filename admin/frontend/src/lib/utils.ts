@@ -45,26 +45,72 @@ const timeFormatter = new Intl.DateTimeFormat('ru-RU', {
   second: '2-digit',
 });
 
+const ISO_DATE_RE =
+  /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d+))?)?)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?$/i;
+
+function normalizeIso(match: RegExpExecArray, naiveOffset: string): string {
+  const [, year, month, day, hour = '00', minute = '00', second = '00', fraction = '', zone] = match;
+  const millis = fraction.padEnd(3, '0').slice(0, 3);
+  let offset = naiveOffset;
+  if (zone) {
+    if (zone.toUpperCase() === 'Z') {
+      offset = 'Z';
+    } else {
+      const digits = zone.slice(1).replace(':', '');
+      offset = `${zone[0]}${digits.slice(0, 2)}:${digits.slice(2) || '00'}`;
+    }
+  }
+  return `${year}-${month}-${day}T${hour}:${minute}:${second}.${millis}${offset}`;
+}
+
+/**
+ * Разбирает дату из API. Бэкенд отдаёт наивные даты в UTC (без «Z»), а Safari
+ * не понимает часть форматов, которые принимает Chrome: пробел вместо «T»,
+ * смещение «+0000», больше трёх знаков дробной части. Поэтому строка
+ * приводится к строгому ISO 8601, а дата без часового пояса считается UTC.
+ */
+export function parseServerDate(value: string | null | undefined): Date | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  const match = ISO_DATE_RE.exec(trimmed);
+  const date = new Date(match ? normalizeIso(match, 'Z') : trimmed);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
 /** Дата и время в русской локали; «—» для пустых значений. */
 export function formatDateTime(value: string | null | undefined): string {
   if (!value) return '—';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
+  const date = parseServerDate(value);
+  if (!date) return value;
   return dateTimeFormatter.format(date);
 }
 
+const SYSLOG_TIME_RE = /^[A-Z][a-z]{2}\s+\d{1,2}\s+(\d{2}:\d{2}:\d{2})$/;
+
+/**
+ * Время строки журнала. Метки с часовым поясом переводятся в локальное время;
+ * метки без пояса (syslog «Dec 11 12:34:56», ISO без смещения) — это время
+ * сервера, его показываем как есть, одинаково во всех браузерах.
+ */
 export function formatTime(value: string | null | undefined): string {
   if (!value) return '—';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return timeFormatter.format(date);
+  const trimmed = value.trim();
+  const syslog = SYSLOG_TIME_RE.exec(trimmed);
+  if (syslog) return syslog[1];
+  const match = ISO_DATE_RE.exec(trimmed);
+  if (match) {
+    if (!match[8]) return `${match[4] ?? '00'}:${match[5] ?? '00'}:${match[6] ?? '00'}`;
+    const date = new Date(normalizeIso(match, 'Z'));
+    if (!Number.isNaN(date.getTime())) return timeFormatter.format(date);
+  }
+  return value;
 }
 
 /** Относительное время: «2 мин назад». */
 export function formatRelative(value: string | null | undefined): string {
   if (!value) return 'никогда';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
+  const date = parseServerDate(value);
+  if (!date) return value;
   const diffMs = Date.now() - date.getTime();
   const minutes = Math.round(diffMs / 60000);
   if (minutes < 1) return 'только что';
