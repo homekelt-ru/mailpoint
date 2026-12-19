@@ -213,7 +213,7 @@ services:
       ROUNDCUBEMAIL_SMTP_USER: "%u"
       ROUNDCUBEMAIL_SMTP_PASS: "%p"
       ROUNDCUBEMAIL_DES_KEY: ${ROUNDCUBE_DES_KEY:?ROUNDCUBE_DES_KEY required}
-      ROUNDCUBEMAIL_PLUGINS: managesieve,password,archive,zipdownload
+      ROUNDCUBEMAIL_PLUGINS: managesieve,password,archive,markasjunk,zipdownload
       ROUNDCUBEMAIL_UPLOAD_MAX_FILESIZE: 25M
       ROUNDCUBEMAIL_SUPPORT_URL: https://${MAIL_HOSTNAME}/admin
       ROUNDCUBEMAIL_PRODUCT_NAME: MailPoint Webmail

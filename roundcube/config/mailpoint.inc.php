@@ -32,6 +32,10 @@ $config['messages_cache_ttl'] = '10m';
 // plugins здесь переопределяют/дополняют дефолты образа.
 $config['skin'] = 'breeze';
 $config['plugins'][] = 'tw_folders';
+// Кнопка «Как спам» в скине Breeze использует плагин markasjunk.
+// Перемещение в Junk/INBOX также запускает imapsieve-обучение Rspamd.
+$config['markasjunk_spam_mbox'] = 'Junk';
+$config['markasjunk_ham_mbox'] = 'INBOX';
 // Скин сам группирует и форматирует даты писем.
 $config['prettydate'] = false;
 // Чтение письма в панели справа (по умолчанию; пользователь может сменить на
