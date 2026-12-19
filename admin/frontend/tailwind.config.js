@@ -10,6 +10,7 @@ export default {
           'ui-sans-serif',
           'system-ui',
           '-apple-system',
+          'BlinkMacSystemFont',
           'Segoe UI',
           'Roboto',
           'Helvetica Neue',
@@ -25,6 +26,11 @@ export default {
           'Liberation Mono',
           'monospace',
         ],
+      },
+      // 100vh в Safari на iPhone/iPad больше видимой области (панели браузера),
+      // dvh — точная высота; 100vh остаётся фолбэком для Safari до 15.4.
+      minHeight: {
+        screen: ['100vh', '100dvh'],
       },
       colors: {
         accent: {
