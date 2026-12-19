@@ -267,8 +267,11 @@ def verify_twofa(
                 TOTP_CONSUME_SCRIPT, 1, replay_key,
                 str(step), str(TOTP_REPLAY_TTL_SECONDS),
             ))
-        except Exception:
-            consumed = 0
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Сервис авторизации временно недоступен",
+            ) from exc
         if consumed != 1:
             step = None
     if step is None:

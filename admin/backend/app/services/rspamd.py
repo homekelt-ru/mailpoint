@@ -79,7 +79,7 @@ def check_message(raw: bytes) -> tuple[bool, float, float]:
         required = float(payload.get("required_score", 0) or 0)
     except (TypeError, ValueError):
         score = required = 0.0
-    spam = action in {"reject", "add header", "rewrite subject", "soft reject"} or (
+    spam = action in {"reject", "add header", "rewrite subject"} or (
         required > 0 and score >= required
     )
     return spam, score, required

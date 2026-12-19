@@ -29,9 +29,3 @@ enabled = true
 filter = mp-dovecot[proto=pop3]
 logpath = /var/log/mail/dovecot.log
 port = 995
-
-[roundcube]
-enabled = true
-filter = mp-roundcube
-logpath = /var/log/mail/roundcube/userlogins.log
-port = 80,443

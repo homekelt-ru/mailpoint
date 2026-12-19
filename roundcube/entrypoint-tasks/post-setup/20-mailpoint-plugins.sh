@@ -25,9 +25,4 @@ cp -r /usr/local/mailpoint/breeze/skins/breeze /var/www/html/skins/
 cp -r /usr/local/mailpoint/breeze/plugins/tw_folders /var/www/html/plugins/
 chown -R www-data:www-data /var/www/html/skins/breeze /var/www/html/plugins/tw_folders
 
-# Журнал входов Roundcube для Fail2ban (общий том logs/)
-mkdir -p /var/log/mail/roundcube
-touch /var/log/mail/roundcube/userlogins.log
-chown www-data:www-data /var/log/mail/roundcube /var/log/mail/roundcube/userlogins.log
-
 echo "MailPoint: plugin configs written, Breeze skin installed"

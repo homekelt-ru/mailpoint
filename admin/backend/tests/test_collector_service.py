@@ -72,7 +72,7 @@ def test_imap_only_new_skips_existing(db: Session, monkeypatch) -> None:
     monkeypatch.setattr(service.imaplib, "IMAP4_SSL", FakeIMAP)
     monkeypatch.setattr(service, "decrypt_secret", lambda _: "app-password")
     monkeypatch.setattr(service, "_deliver", lambda recipient, raw: delivered.append(raw))
-    monkeypatch.setattr(service, "_validate_external_host", lambda host, port: None)
+    monkeypatch.setattr(service, "_validate_external_host", lambda host, port: [])
     collector = _collector(db, "imap")
     collector.only_new = True
     collector.initialized = False
@@ -121,7 +121,7 @@ def test_pop3_only_new_skips_existing(db: Session, monkeypatch) -> None:
     monkeypatch.setattr(service.poplib, "POP3_SSL", FakePOP3)
     monkeypatch.setattr(service, "decrypt_secret", lambda _: "app-password")
     monkeypatch.setattr(service, "_deliver", lambda recipient, raw: delivered.append(raw))
-    monkeypatch.setattr(service, "_validate_external_host", lambda host, port: None)
+    monkeypatch.setattr(service, "_validate_external_host", lambda host, port: [])
     collector = _collector(db, "pop3")
     collector.only_new = True
     collector.initialized = False
@@ -197,7 +197,7 @@ def test_imap_batch_and_cursor(db: Session, monkeypatch) -> None:
     monkeypatch.setattr(service.imaplib, "IMAP4_SSL", FakeIMAP)
     monkeypatch.setattr(service, "decrypt_secret", lambda _: "app-password")
     monkeypatch.setattr(service, "_deliver", lambda recipient, raw: delivered.append(raw))
-    monkeypatch.setattr(service, "_validate_external_host", lambda host, port: None)
+    monkeypatch.setattr(service, "_validate_external_host", lambda host, port: [])
     collector = _collector(db, "imap")
     collector.delete_after_fetch = True
     db.commit()
@@ -243,7 +243,7 @@ def test_imap_has_more_and_uidvalidity_reset(db: Session, monkeypatch) -> None:
     monkeypatch.setattr(service.imaplib, "IMAP4_SSL", FakeIMAP)
     monkeypatch.setattr(service, "decrypt_secret", lambda _: "app-password")
     monkeypatch.setattr(service, "_deliver", lambda recipient, raw: delivered.append(raw))
-    monkeypatch.setattr(service, "_validate_external_host", lambda host, port: None)
+    monkeypatch.setattr(service, "_validate_external_host", lambda host, port: [])
     collector = _collector(db, "imap")
     collector.uid_validity = 1
     collector.last_uid = 500
@@ -290,7 +290,7 @@ def test_imap_skips_oversized_message(db: Session, monkeypatch) -> None:
     monkeypatch.setattr(service.imaplib, "IMAP4_SSL", FakeIMAP)
     monkeypatch.setattr(service, "decrypt_secret", lambda _: "app-password")
     monkeypatch.setattr(service, "_deliver", lambda recipient, raw: delivered.append(raw))
-    monkeypatch.setattr(service, "_validate_external_host", lambda host, port: None)
+    monkeypatch.setattr(service, "_validate_external_host", lambda host, port: [])
     collector = _collector(db, "imap")
     collector.uid_validity = 42
     collector.last_uid = 0
@@ -335,7 +335,7 @@ def test_pop3_skips_oversized_message(db: Session, monkeypatch) -> None:
     monkeypatch.setattr(service.poplib, "POP3_SSL", FakePOP3)
     monkeypatch.setattr(service, "decrypt_secret", lambda _: "app-password")
     monkeypatch.setattr(service, "_deliver", lambda recipient, raw: delivered.append(raw))
-    monkeypatch.setattr(service, "_validate_external_host", lambda host, port: None)
+    monkeypatch.setattr(service, "_validate_external_host", lambda host, port: [])
     collector = _collector(db, "pop3")
 
     count, has_more = service.collect(collector, db)
@@ -391,7 +391,7 @@ def test_pop3_uidl_dedup(db: Session, monkeypatch) -> None:
     monkeypatch.setattr(service.poplib, "POP3_SSL", FakePOP3)
     monkeypatch.setattr(service, "decrypt_secret", lambda _: "app-password")
     monkeypatch.setattr(service, "_deliver", lambda recipient, raw: delivered.append(raw))
-    monkeypatch.setattr(service, "_validate_external_host", lambda host, port: None)
+    monkeypatch.setattr(service, "_validate_external_host", lambda host, port: [])
     collector = _collector(db, "pop3")
 
     count, has_more = service.collect(collector, db)

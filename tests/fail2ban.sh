@@ -3,8 +3,7 @@
 set -euo pipefail
 [[ ! -e /sys/class/net/eth0 && ! -e /var/log/mail/mail.log ]]
 mkdir -p /var/log/mail
-mkdir -p /var/log/mail/roundcube
-touch /var/log/mail/{mail,dovecot}.log /var/log/mail/roundcube/userlogins.log
+touch /var/log/mail/{mail,dovecot}.log
 python3 -u /start.py &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT
@@ -54,8 +53,6 @@ for i in {1..5}; do
   for proto in imap pop3; do
     echo "$(date '+%F %T') $proto-login: Info: Disconnected: Connection closed (auth failed, 1 attempts in 2 secs): user=<test>, method=PLAIN, rip=2001:db8::1, lip=::2, TLS, session=<a>" >> /var/log/mail/dovecot.log
   done
-  echo "[19-Dec-2026 15:00:0$i +0000] Failed login for test from 192.0.2.30 in session a" >> /var/log/mail/roundcube/userlogins.log
-  echo "[19-Dec-2026 15:00:0$i +0000] Failed login for test from 2001:db8::30 in session b" >> /var/log/mail/roundcube/userlogins.log
 done
 fail2ban-client set sshd banip 192.0.2.10
 banned() {
@@ -63,8 +60,6 @@ banned() {
 }
 for jail in smtp sshd; do until_ok banned "${jail}_inet4" 192.0.2.10; done
 for jail in imap pop3; do until_ok banned "${jail}_inet6" 2001:db8::1; done
-until_ok banned roundcube_inet4 192.0.2.30
-until_ok banned roundcube_inet6 2001:db8::30
 printf '192.0.2.10\n2001:db8::1\n' > /exceptions/ip.map
 released() {
   local rules
@@ -72,7 +67,7 @@ released() {
   [[ $rules != *192.0.2.10* && $rules != *2001:db8::1* ]]
 }
 until_ok released
-for jail in smtp sshd imap pop3 roundcube; do
+for jail in smtp sshd imap pop3; do
   fail2ban-client get "$jail" ignoreip | grep -qF 192.0.2.10
 done
 : > /exceptions/ip.map

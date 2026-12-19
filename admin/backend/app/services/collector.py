@@ -184,8 +184,7 @@ def collect(collector: MailCollector, db: Session) -> tuple[int, bool]:
         raise CollectorError("Ящик работает только на отправку")
     if mailbox.domain is not None and not mailbox.domain.is_active:
         raise CollectorError("Домен отключён")
-    resolved = _validate_external_host(collector.host, collector.port)
-    addresses = resolved if isinstance(resolved, list) else []
+    addresses = _validate_external_host(collector.host, collector.port)
     password = decrypt_secret(collector.password_enc)
     if collector.protocol == "pop3":
         return _collect_pop3(collector, db, password, mailbox.email, addresses)

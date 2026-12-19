@@ -46,7 +46,4 @@ $nginxIp = gethostbyname('nginx');
 if (filter_var($nginxIp, FILTER_VALIDATE_IP)) {
     $config['proxy_whitelist'] = [$nginxIp];
 }
-$config['log_logins'] = true;
-$config['log_driver'] = 'file';
-$config['log_dir'] = '/var/log/mail/roundcube/';
 $config['useragent'] = 'MailPoint Webmail';

@@ -82,8 +82,9 @@ def create_dkim_key(
 ) -> DkimKeyOut:
     """Generate a DKIM key pair for a domain and store it for rspamd.
 
-    Any previously active key of the domain is deactivated: only one key signs
-    mail at a time.
+    For a domain without an active key the new key becomes active. If another
+    key is already signing, the new key is prepared inactive and must be
+    activated via ``/activate`` after its TXT record is published in DNS.
     """
     domain = db.scalar(select(Domain).where(Domain.id == domain_id).with_for_update())
     if domain is None:
@@ -100,7 +101,6 @@ def create_dkim_key(
         )
     try:
         private_pem, public_pem = generate_keypair(payload.bits)
-        write_key_file(domain.name, payload.selector, private_pem)
     except DKIMError as exc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -128,6 +128,14 @@ def create_dkim_key(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="DKIM selector already exists for this domain",
+        ) from exc
+    try:
+        write_key_file(domain.name, payload.selector, private_pem)
+    except DKIMError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(exc),
         ) from exc
     audit.record(
         db,
@@ -173,7 +181,6 @@ def rotate_dkim_key(
     new_selector = next_rotation_selector(key.selector, taken)
     try:
         private_pem, public_pem = generate_keypair(key.bits)
-        write_key_file(domain.name, new_selector, private_pem)
     except DKIMError as exc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -199,6 +206,14 @@ def rotate_dkim_key(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="DKIM selector already exists for this domain",
+        ) from exc
+    try:
+        write_key_file(domain.name, new_selector, private_pem)
+    except DKIMError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(exc),
         ) from exc
     audit.record(
         db,

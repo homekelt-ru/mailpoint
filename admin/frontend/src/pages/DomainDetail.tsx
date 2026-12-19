@@ -170,8 +170,12 @@ function DkimGenerateModal({
     }
     setBusy(true);
     try {
-      await domainsApi.dkimCreate(domainId, { selector: selector.trim(), bits: Number(bits) });
-      toast.success(`DKIM-ключ ${selector.trim()} сгенерирован`);
+      const created = await domainsApi.dkimCreate(domainId, { selector: selector.trim(), bits: Number(bits) });
+      toast.success(
+        created.is_active
+          ? `DKIM-ключ ${selector.trim()} активирован`
+          : `DKIM-ключ ${selector.trim()} создан неактивным. Опубликуйте TXT-запись и нажмите «Активировать».`,
+      );
       onCreated();
       onClose();
     } catch (err) {
@@ -345,9 +349,11 @@ function DkimTab({ domain }: { domain: Domain }) {
                         Активировать
                       </Button>
                     ) : null}
-                    <Button variant="secondary" size="sm" icon={<RefreshCw className="h-3.5 w-3.5" />} onClick={() => setRotating(key)}>
-                      Ротация
-                    </Button>
+                    {key.is_active ? (
+                      <Button variant="secondary" size="sm" icon={<RefreshCw className="h-3.5 w-3.5" />} onClick={() => setRotating(key)}>
+                        Ротация
+                      </Button>
+                    ) : null}
                   </div>
                 </div>
                 <div className="mt-3">

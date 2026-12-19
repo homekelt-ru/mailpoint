@@ -30,7 +30,7 @@ for c in mariadb redis rspamd postfix dovecot roundcube admin nginx acme fail2ba
   check "$c запущен" "docker compose ps --status running --services | grep -qx $c"
 done
 
-check "Fail2ban: SSH, SMTP, IMAP, POP3, Roundcube" "docker compose exec -T fail2ban python3 /start.py check"
+check "Fail2ban: SSH, SMTP, IMAP, POP3" "docker compose exec -T fail2ban python3 /start.py check"
 echo "═══ 2. Сеть и порты ═════════════════════════════════════"
 check "SMTP 25 слушает"      "timeout 5 bash -c 'echo > /dev/tcp/127.0.0.1/25'"
 check "SMTPS 465 слушает"    "timeout 5 bash -c 'echo > /dev/tcp/127.0.0.1/465'"

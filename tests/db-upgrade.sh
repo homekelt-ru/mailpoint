@@ -10,7 +10,7 @@ export MAIL_DOMAIN=example.test MAIL_HOSTNAME=mail.example.test TLS_MODE=selfsig
 export MAILPOINT_DB_PASSWORD=panel ROUNDCUBE_DB_PASSWORD=webmail
 export DB_PASS_POSTFIX=postfix DB_PASS_DOVECOT=dovecot DB_PASS_ROUNDCUBE=passwordplugin
 export REDIS_PASSWORD=test RSPAMD_PASSWORD=test DKIM_SELECTOR=test OPS_BRIDGE_TOKEN=test SRS_SECRET=test
-export ADMIN_SESSION_SECRET=test ROUNDCUBE_DES_KEY=testdeskey ACME_EMAIL=admin@example.test
+export ADMIN_SESSION_SECRET=test COLLECTOR_SECRET=test ROUNDCUBE_DES_KEY=testdeskey ACME_EMAIL=admin@example.test
 dc() { docker compose -f docker-compose.yml --env-file /dev/null -p "$project" "$@"; }
 sql() { dc exec -T mariadb sh -c 'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" mariadb -uroot -N mailpoint'; }
 trap 'dc down -v; rm -rf "$MAILPOINT_DATA_DIR"' EXIT

@@ -243,6 +243,13 @@ def create_app() -> FastAPI:
         name="assets",
     )
 
+    @application.get("/admin/theme-init.js", include_in_schema=False)
+    def theme_init() -> Response:
+        path = STATIC_DIR / "theme-init.js"
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="Not found")
+        return FileResponse(path, media_type="text/javascript")
+
     @application.get("/admin/{full_path:path}", include_in_schema=False)
     def spa_fallback(full_path: str) -> Response:
         """Serve the SPA shell for any non-API path under /admin/."""

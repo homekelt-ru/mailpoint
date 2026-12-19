@@ -40,7 +40,7 @@ map $arg__task $webmail_login_key {
     ~*^login$ $binary_remote_addr;
     default "";
 }
-limit_req_zone $webmail_login_key zone=webmail_login:10m rate=5r/m;
+limit_req_zone $webmail_login_key zone=webmail_login:10m rate=10r/m;
 
 server {
     listen 80;
@@ -130,7 +130,7 @@ server {
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header Connection "";
-        limit_req zone=webmail_login burst=10 nodelay;
+        limit_req zone=webmail_login burst=20 nodelay;
         limit_req_status 429;
         proxy_read_timeout 120s;
     }

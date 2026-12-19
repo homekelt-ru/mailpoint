@@ -155,7 +155,7 @@ services:
       dovecot:
         condition: service_started
       postsrsd:
-        condition: service_started
+        condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "postfix status >/dev/null 2>&1"]
       interval: 15s
@@ -221,7 +221,6 @@ services:
       MAIL_HOSTNAME: ${MAIL_HOSTNAME}
     volumes:
       - roundcube_data:/var/roundcube/temp
-      - logs:/var/log/mail
     networks: [internal]
     depends_on:
       mariadb:
@@ -245,7 +244,13 @@ services:
     environment:
       MAIL_DOMAIN: ${MAIL_DOMAIN}
       SRS_SECRET: ${SRS_SECRET:?SRS_SECRET required}
+      DB_PASS_POSTFIX: ${DB_PASS_POSTFIX:?required}
     networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "timeout 2 bash -c 'echo >/dev/tcp/127.0.0.1/10001'"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
     security_opt: ["no-new-privileges:true"]
 
   # ── Защита почты и SSH до Docker DNAT ─────────────────────
@@ -263,8 +268,6 @@ services:
       postfix:
         condition: service_healthy
       dovecot:
-        condition: service_healthy
-      roundcube:
         condition: service_healthy
     volumes:
       - logs:/var/log/mail:ro
@@ -289,7 +292,7 @@ services:
       DATABASE_URL: mysql+pymysql://mailpoint:${MAILPOINT_DB_PASSWORD}@mariadb:3306/mailpoint
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
       SESSION_SECRET: ${ADMIN_SESSION_SECRET}
-      COLLECTOR_SECRET: ${COLLECTOR_SECRET:-}
+      COLLECTOR_SECRET: ${COLLECTOR_SECRET:?COLLECTOR_SECRET required}
       COLLECTOR_ENABLED: ${COLLECTOR_ENABLED:-true}
       OPS_BRIDGE_URL: http://postfix:9090
       OPS_BRIDGE_TOKEN: ${OPS_BRIDGE_TOKEN}
